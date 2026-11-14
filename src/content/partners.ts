@@ -2,7 +2,7 @@ import ariaLogo from '../assets/partners/aria.svg';
 import googleLogo from '../assets/partners/google.svg';
 import metaLogo from '../assets/partners/meta.png';
 import riseLogo from '../assets/partners/rise.svg';
-import syncLogo from '../assets/partners/sync-icon.png';
+import syncLogo from '../assets/partners/sync.png';
 import telstraLogo from '../assets/partners/telstra.svg';
 import vitroLogo from '../assets/partners/vitro.png';
 
@@ -40,6 +40,8 @@ export const PARTNERS: Partner[] = [
     summary: 'A billing system for ISP companies.',
     website: 'https://synced.ph',
     src: syncLogo,
+    darkLogo: true,
+    rowHeight: 'h-[3.25rem] md:h-[4.75rem]',
     about: [
       'Sync is a billing system built for ISP companies. It brings an operator’s subscribers, billing, statements and invoices into one place, so the people running an ISP can see what is owed, what has been paid and who is active without keeping separate records.',
       'Each ISP works in its own database, separate from every other operator on the platform, and access is controlled by role. An operator signs in and sees only its own subscribers, billing and reports.',
@@ -101,7 +103,7 @@ export const PARTNERS: Partner[] = [
     websiteLabel: "ACE LNK on Facebook",
     src: ariaLogo,
     darkLogo: true,
-    rowHeight: 'h-20 md:h-28',
+    rowHeight: 'h-16 md:h-[5.5rem]',
     about: [
       "ARIA is a product of ACE LNK, a Pasig-based seller of network and technology products. Its DWDM technology sends many wavelengths of light over the same fiber, which is how a single fiber pair carries a very large amount of capacity.",
       "Techne uses ARIA DWDM for its 500 Gbps transport network at VITRO Makati 2, engineered with diverse fiber routes for higher capacity, stronger path redundancy and improved network resiliency, so the failure of a single fiber route has less impact on the network.",
@@ -134,6 +136,7 @@ export const PARTNERS: Partner[] = [
     website: "https://www.meta.com",
     src: metaLogo,
     darkLogo: true,
+    rowHeight: 'h-8 md:h-10',
     about: [
       "Meta is the company behind Facebook, Instagram, WhatsApp and Messenger. Its apps are among the most used in the Philippines, so they make up a large share of the traffic on Philippine networks.",
       "Meta is one of the partners Techne works with, and it is one of the content networks Techne connects to directly. Direct connections keep that traffic local for subscribers.",

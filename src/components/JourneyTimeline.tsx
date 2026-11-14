@@ -325,7 +325,7 @@ export const JourneyTimeline: React.FC<{ ready: boolean; started: boolean }> = (
                         src={partner.src}
                         alt={partner.about ? '' : partner.name}
                         data-partner-logo
-                        className={`${partner.darkLogo ? 'logo-on-dark ' : ''}${partner.rowHeight ?? 'h-12 md:h-16'} w-auto max-w-[220px] object-contain`}
+                        className={`${partner.darkLogo ? 'logo-on-dark ' : ''}${partner.rowHeight ?? 'h-10 md:h-12'} w-auto max-w-[220px] object-contain`}
                         draggable={false}
                       />
                     </span>
