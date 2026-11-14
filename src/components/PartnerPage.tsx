@@ -52,7 +52,7 @@ export const PartnerPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-center gap-4">
               {partner.src && (
                 <span className="inline-flex items-center">
-                  <img src={partner.src} alt="" className="h-36 md:h-52 w-auto max-w-full object-contain" draggable={false} />
+                  <img src={partner.src} alt="" className={`${partner.darkLogo ? 'logo-on-dark ' : ''}h-36 md:h-52 w-auto max-w-full object-contain`} draggable={false} />
                 </span>
               )}
               <h1 className="heading-1 w-full">{partner.name}</h1>
@@ -90,7 +90,7 @@ export const PartnerPage: React.FC = () => {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 mt-6 text-[0.9375rem] font-medium text-white bg-navy hover:bg-accent rounded-[3px] px-4 py-2.5 transition-colors duration-150"
               >
-                Visit {new URL(partner.website).hostname}
+                {partner.websiteLabel ?? `Visit ${new URL(partner.website).hostname}`}
                 <ExternalLink size={15} aria-hidden="true" />
               </a>
             )}

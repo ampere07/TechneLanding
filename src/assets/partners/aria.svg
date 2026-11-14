@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="360" viewBox="0 0 700 600" role="img" aria-label="ARIA">
+  <defs>
+    <linearGradient id="ariaTop" x1="0.25" y1="0" x2="0.65" y2="1">
+      <stop offset="0" stop-color="#3ba6f8"/>
+      <stop offset="0.55" stop-color="#2f74f1"/>
+      <stop offset="1" stop-color="#2755e6"/>
+    </linearGradient>
+    <linearGradient id="ariaLeft" x1="0.7" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#6d57dc"/>
+      <stop offset="1" stop-color="#372aa8"/>
+    </linearGradient>
+    <linearGradient id="ariaBase" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a4de0"/>
+      <stop offset="1" stop-color="#1c3dcc"/>
+    </linearGradient>
+  </defs>
+
+  <!-- The mark: three solid pieces that make up a stylised A, drawn wider than tall -->
+  <g transform="translate(348 0) scale(1.5 1) translate(-280 0)">
+    <polygon points="278,18 355,198 323,295 246,118" fill="url(#ariaTop)"/>
+    <polygon points="188,205 272,205 195,388 118,388" fill="url(#ariaLeft)"/>
+    <polygon points="320,302 400,302 443,395 280,395" fill="url(#ariaBase)"/>
+  </g>
+
+  <!-- The name, with wide spacing between the letters. Both As have no crossbar. -->
+  <g fill="none" stroke="#2b2b2b" stroke-width="19" stroke-linejoin="miter" stroke-miterlimit="6">
+    <path d="M11 585 L59 457 L107 585"/>
+    <path d="M239 585 V461 H299 Q327 461 327 495 Q327 529 299 529 H239 M293 529 L333 585"/>
+    <path d="M457 450 V585"/>
+    <path d="M589 585 L637 457 L685 585"/>
+  </g>
+</svg>
