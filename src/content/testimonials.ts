@@ -83,6 +83,17 @@ export const TESTIMONIALS: Testimonial[] = [
       "Looking forward to more years of working together. Thank you, Techne team, and keep up the good work!",
     ],
   },
+  {
+    firstName: "Edison",
+    company: "Jujiedso Fibr",
+    services: ["IP Transit", "Consulting", "Metro E-line", "Colocation"],
+    rating: 5,
+    quote: [
+      "Our overall experience with Techne has been very positive. We have availed ourselves of their consultancy, IP transit, and colocation services, and we appreciate the quality of service and technical support their team provides.",
+      "What we value most is their responsiveness, professionalism, and willingness to assist whenever we have technical concerns or need guidance. As a growing Internet Service Provider, having a reliable and knowledgeable partner is important to our operations.",
+      "We are satisfied with their services and truly appreciate the support they have extended to JUJIEDSO FIBR.",
+    ],
+  },
 ];
 
 /** How many testimonials the home page shows before "View all". */
