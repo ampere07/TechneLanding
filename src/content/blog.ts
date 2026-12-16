@@ -40,7 +40,7 @@ export interface BlogPost {
 export const BLOG_POSTS: BlogPost[] = [
   {
     slug: 'techne-consulting-is-now-a-partner-of-getafix',
-    title: 'Techne Consulting Is Now a Peering Partner of GetaFIX',
+    title: 'Techne Strengthens Network Connectivity Through GetaFIX Partnership',
     event: 'Peering partnership with GetaFIX',
     date: 'December 2026',
     announced: '2026-12-16',
@@ -78,6 +78,8 @@ export const BLOG_POSTS: BlogPost[] = [
         text: 'The partnership extends what we can offer our customers, from network design and BGP engineering to IP transit and data center services, with direct peering behind all of it.',
       },
     ],
+    eventsHeading: 'The announcement on Facebook',
+    events: [{ label: 'Techne Consulting is now a partner of GetaFIX', href: 'https://www.facebook.com/share/p/1EbV7FbYJM/' }],
   },
   {
     slug: 'from-peering-advocacy-to-practical-bgp-operations',
