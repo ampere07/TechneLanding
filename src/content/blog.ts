@@ -29,7 +29,7 @@ export interface BlogPost {
   date: string;
   /** The picture on the article's card in the list. */
   image: string;
-  /** The day the article went up, as YYYY-MM-DD. The home page points to it for a week after this day. */
+  /** The day the article went up, as YYYY-MM-DD. The home page points to it for a month after this day. */
   announced?: string;
   blocks: BlogBlock[];
   /** Links to the events, when there are any. */
