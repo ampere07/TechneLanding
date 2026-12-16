@@ -1,4 +1,5 @@
 import ariaLogo from '../assets/partners/aria.svg';
+import getafixLogo from '../assets/partners/getafix.png';
 import googleLogo from '../assets/partners/google.svg';
 import metaLogo from '../assets/partners/meta.png';
 import riseLogo from '../assets/partners/rise.svg';
@@ -78,6 +79,18 @@ export const PARTNERS: Partner[] = [
     about: [
       "RISE is a Philippine internet service provider. It serves businesses, government and schools with high-speed internet, and is part of a group that also runs GetaFIX, a carrier-neutral internet exchange in the Philippines, and an open access fibre network.",
       "RISE is one of the partners Techne works with. Techne and RISE both work to keep Philippine internet traffic local, fast and reliable.",
+    ],
+  },
+  {
+    slug: "getafix",
+    name: "GetaFIX",
+    type: "Internet exchange",
+    summary: "A carrier-neutral internet exchange in the Philippines.",
+    website: "https://getafix.ph",
+    src: getafixLogo,
+    about: [
+      "GetaFIX is a carrier-neutral internet exchange in the Philippines. Networks connect to it to exchange traffic directly with each other, which keeps local traffic local.",
+      "GetaFIX is Techne's peering partner. Through it, Techne can exchange traffic directly with Philippine networks, ensuring seamless connectivity for its customers.",
     ],
   },
   {

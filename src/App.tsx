@@ -39,8 +39,8 @@ import { HOME_PATH, PANEL_IDS, RETIRED_BLOG_IDS, movedPageId } from './constants
 
 const HomePanel = () => (
   <>
-    <HomeJourney />
     <NewEngagementNotice />
+    <HomeJourney />
     <Testimonials />
     <ServiceFinder />
     <VirtualCompare />
