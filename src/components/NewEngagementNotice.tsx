@@ -17,7 +17,7 @@ const wasDismissed = (key: string) => {
   }
 };
 
-/** A small card in the corner of the home page that points to the newest Engagement article, for a week. */
+/** A small card centred under the header on the home page that points to the newest Engagement article, for a week. */
 export const NewEngagementNotice: React.FC = () => {
   const key = `techne:notice:${FRESH?.slug}`;
   const [hidden, setHidden] = useState(() => wasDismissed(key));
@@ -37,11 +37,12 @@ export const NewEngagementNotice: React.FC = () => {
       {!hidden && (
         <motion.aside
           aria-label="New engagement"
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, transition: { duration: 0.2 } }}
           transition={{ duration: 0.5, delay: 2.5, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed z-40 left-4 right-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[22rem] bg-paper border border-rule rounded-[4px] shadow-[0_8px_24px_-12px_rgb(11_37_54_/_0.35)]"
+          // The top clears the header: 64px on a phone, and the 36px utility bar plus the 72px header on a wider screen.
+          className="fixed z-40 inset-x-0 mx-auto top-[5.5rem] md:top-[7.75rem] w-[calc(100%-2rem)] sm:w-[22rem] bg-paper border border-rule rounded-[4px] shadow-[0_8px_24px_-12px_rgb(11_37_54_/_0.35)]"
         >
           <Link to={`/${PANEL_IDS.BLOG}/${FRESH.slug}`} onClick={dismiss} className="group flex items-center gap-3 p-3 pr-12">
             <img src={FRESH.image} alt="" className="h-12 w-12 shrink-0 rounded-[4px] object-cover" draggable="false" />
