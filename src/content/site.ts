@@ -8,7 +8,7 @@ import type { FabricFocus } from '../three/FabricStage';
  */
 
 export interface ServiceSummary {
-  id: Exclude<FabricFocus, 'overview' | 'rack'>;
+  id: Exclude<FabricFocus, 'overview'>;
   name: string;
   group: string;
   summary: string;

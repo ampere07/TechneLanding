@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { BrowserRouter as Router, Routes, Route, useParams, Navigate, useLocation } from 'react-router-dom';
 import { Header } from './components/Header';
-import { ScrollRack } from './components/ScrollRack';
+import { HomeJourney } from './components/HomeJourney';
 import { NewEngagementNotice } from './components/NewEngagementNotice';
 import { Services } from './components/Services';
 import { ContactForm } from './components/ContactForm';
@@ -20,18 +20,35 @@ import { CoreConfig, DistConfig, SystemIntegration, ProtectiveDNS } from './comp
 import { Content } from './components/Content';
 import { MetroE } from './components/MetroE';
 import { VirtualCrossConnect, VirtualRouter, VirtualSwitch } from './components/VirtualServices';
+import { NetworkMap, TrustedBrands } from './components/NetworkMap';
+import { ClosingCTA } from './components/ClosingCTA';
+import {
+  Methodology,
+  ServiceFinder,
+  VirtualCompare,
+  WhyChooseTechne,
+} from './components/HomeSections';
 import { ClientsPage } from './components/ClientsPage';
 import { PartnerFlyer } from './components/PartnerFlyer';
 import { Seo } from './components/Seo';
 import { PartnerPage } from './components/PartnerPage';
 import { FAQPage } from './components/FAQPage';
+import { Testimonials } from './components/Testimonials';
 import { TestimonialsPage } from './components/TestimonialsPage';
 import { HOME_PATH, PANEL_IDS, RETIRED_BLOG_IDS, movedPageId } from './constants';
 
 const HomePanel = () => (
   <>
-    <ScrollRack />
+    <HomeJourney />
     <NewEngagementNotice />
+    <Testimonials />
+    <ServiceFinder />
+    <VirtualCompare />
+    <NetworkMap />
+    <TrustedBrands />
+    <WhyChooseTechne />
+    <Methodology />
+    <ClosingCTA reveal />
   </>
 );
 
