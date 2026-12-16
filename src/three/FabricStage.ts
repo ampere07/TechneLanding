@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ASIA, DESTINATIONS, mapPoint } from './asiaMap';
 import { CONTENT_LOGOS } from '../content/logos';
+import { buildServerRack, type ServerRack } from './ServerRack';
 
 /**
  * FabricStage draws Techne's interconnection hall as an axonometric scale model:
@@ -12,6 +13,7 @@ import { CONTENT_LOGOS } from '../content/logos';
 
 export type FabricFocus =
   | 'overview'
+  | 'rack'
   | 'colocation'
   | 'ip-transit'
   | 'content'
@@ -27,6 +29,8 @@ export interface FabricFrame {
   y: number;
   w: number;
   h: number;
+  /** For a view that fits its frame by width: how many model units run across the frame. Overrides the view's own. */
+  across?: number;
 }
 
 /** Where the model sits at each end of its trip down the home page. */
@@ -280,9 +284,20 @@ interface MetroScene {
  * When a line arrives, a ring spreads from the place and the line glows steadily, like a stable
  * connection. It plays once and holds, with or without reduced motion.
  */
+/** How high the land stands above the ground. */
+const LAND_TOP = 0.08;
+/** The rack on the map is drawn larger than life, so it can be seen against the whole of Asia. */
+const MAP_RACK = 1.7;
 const IP = {
-  lead: 1.0, // waits for the camera to start moving
-  stagger: 0.32, // gap between one line starting and the next
+  grassAt: 0.3, // the grass starts spreading from where the rack will stand
+  grassTime: 2.8, // and takes this long to reach the farthest land
+  riseAt: 1.0, // the rack rises out of the ground
+  rise: 0.9,
+  travelAt: 2.3, // then carries itself to Manila
+  travel: 1.8,
+  open: 0.9, // and its door swings open once it is there
+  lead: 4.1, // the lines all start when the rack has arrived
+  stagger: 0, // and start together
   draw: 1.5, // time to draw a line, plus a little more for each unit of distance
   perUnit: 0.07,
   trafficSpeed: 2.8, // how fast the traffic runs along a line, in model units a second
@@ -293,8 +308,8 @@ const IP = {
 };
 
 const IP_COLORS = {
-  land: new THREE.Color('#e9eff3'),
-  landLit: new THREE.Color('#cde8e6'),
+  land: new THREE.Color('#ffffff'),
+  landLit: new THREE.Color(1.12, 1.4, 1.22),
   line: new THREE.Color('#63b4b5'),
   lit: new THREE.Color('#35d0c4'),
 };
@@ -312,13 +327,20 @@ interface IpLine {
 
 interface IpScene {
   group: THREE.Group;
-  fills: { name: string; material: THREE.MeshBasicMaterial }[];
-  outline: THREE.LineBasicMaterial;
+  fills: { name: string; material: THREE.MeshLambertMaterial }[];
   lines: IpLine[];
   core: THREE.InstancedMesh;
   glow: THREE.InstancedMesh;
   trafficCore: THREE.InstancedMesh;
   trafficGlow: THREE.InstancedMesh;
+  /** Shared by the land and the grass: how far the land has spread, how long the grass has been growing, and the clock. */
+  uniforms: { reveal: { value: number }; grow: { value: number }; time: { value: number }; origin: { value: THREE.Vector2 } };
+  /** The farthest the land is from where it starts spreading. */
+  radius: number;
+  /** Where the land starts spreading and the rack first stands, as a position on the ground. */
+  start: THREE.Vector2;
+  shadow: THREE.Mesh;
+  rack: ServerRack['single'];
 }
 
 /**
@@ -489,6 +511,11 @@ interface FocusSpec {
   labels: string[];
   target: [number, number, number];
   zoom: number;
+  /**
+   * The least width and height of the frame to show, in model units. Sets the zoom from the frame's shape, so the
+   * model fits any screen. `top` is a height in the model that is kept at the top edge of the frame.
+   */
+  fit?: { w: number; h: number; top?: number };
   blueprint?: boolean;
 }
 
@@ -513,7 +540,7 @@ const LABELS: LabelDef[] = [
   { id: 'consult-rack', text: 'Techne fabric rack', at: [0, CAB_H + 0.04, CAB_D / 2 + 0.02] },
   ...DESTINATIONS.map((place) => {
     const [x, z] = mapPoint(place.lon, place.lat);
-    return { id: `ip-${place.name}`, text: place.name, at: [x, 0.04, z] as [number, number, number] };
+    return { id: `ip-${place.name}`, text: place.name, at: [x, LAND_TOP + 0.04, z] as [number, number, number] };
   }),
   { id: 'design', text: 'Full network design and audit', at: [0, ROUTER_Y + 0.1, -0.9] },
 ];
@@ -529,6 +556,18 @@ const FOCUS: Record<FabricFocus, FocusSpec> = {
     target: [0, 1.15, 0],
     zoom: 1,
   },
+  rack: {
+    azimuth: 0,
+    elevation: 3,
+    cabinets: [],
+    fibres: {},
+    slabs: [],
+    labels: [],
+    // Close in on the upper half of the racks: the top of the racks sits at the top of the frame, and the bottom half runs off the screen.
+    target: [0, 1.5, 0.3],
+    zoom: 4, // until the frame is measured and `fit` takes over
+    fit: { w: 1.6, h: 0.8, top: 2 },
+  },
   colocation: {
     azimuth: 22,
     elevation: 25,
@@ -540,14 +579,15 @@ const FOCUS: Record<FabricFocus, FocusSpec> = {
     zoom: 1.45,
   },
   'ip-transit': {
-    azimuth: 16,
-    elevation: 50,
-    cabinets: ['fa0', 'fa1'],
+    azimuth: 6,
+    elevation: 52,
+    cabinets: [],
     fibres: {},
     slabs: [],
     labels: ['fabric', ...DESTINATIONS.map((place) => `ip-${place.name}`)],
-    target: [-3.4, 0.2, -2.0],
-    zoom: 0.95,
+    // The middle of the map, so the map sits in the middle of the screen.
+    target: [-3.3, 0.1, -1.4],
+    zoom: 0.78,
   },
   content: {
     azimuth: 18,
@@ -611,6 +651,10 @@ const FOCUS: Record<FabricFocus, FocusSpec> = {
   },
 };
 
+/** Field of view of the lens, in degrees: nearly flat while the hall is shown, and a normal photographic angle for the rack. */
+const FLAT_FOV = 1.5;
+const RACK_FOV = 20;
+
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -653,6 +697,8 @@ export interface FabricStageOptions {
   framing?: 'focus' | 'full';
   /** Makes the model travel between two frames as the page scrolls. */
   journey?: FabricJourneyLayout & { progress: number };
+  /** Where the model sits in the canvas, as shares of its width and height. The default is the whole canvas. */
+  frame?: FabricFrame;
   onReady?: () => void;
 }
 
@@ -661,6 +707,10 @@ export class FabricStage {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -60, 80);
+  /** The rack is drawn through a real lens, so its panels and doors get true perspective. */
+  private lens = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+  /** The camera the scene is drawn with: the flat one for the hall, the lens once the rack is on screen. */
+  private view: THREE.OrthographicCamera | THREE.PerspectiveCamera = this.camera;
   private model = new THREE.Group();
   private cabinets: Cabinet[] = [];
   private fibres: Fibre[] = [];
@@ -693,6 +743,11 @@ export class FabricStage {
   private cablingGroup = new THREE.Group();
   private virtualGroup = new THREE.Group();
   private viewRect: FabricFrame = { x: 0, y: 0, w: 1, h: 1 };
+  /** The model's place in the canvas as shares of its size: where it is now, and where it is moving to. */
+  private frameNow: FabricFrame = { x: 0, y: 0, w: 1, h: 1 };
+  private frameGoal: FabricFrame = { x: 0, y: 0, w: 1, h: 1 };
+  private lastMask = '';
+  private readonly probe = new THREE.Vector3();
   private pointerSource: EventTarget;
   private azimuth = 0;
   private azimuthGoal = 0;
@@ -727,11 +782,23 @@ export class FabricStage {
   private floorGroup = new THREE.Group();
   private ipScene: IpScene | null = null;
   private ipOn = false;
+  /** The city names wait until the rack is in place. */
+  private ipLabelsOn = false;
   private ipTime = 0;
   /** How far the hall has sunk away to show the map. 0 is the hall in place and 1 is gone. */
   private ipHide = 0;
   /** How far the front-row cabinets have sunk into the floor, to clear the view. 0 is in place and 1 is gone. */
   private consultHide = 0;
+  /** How far everything but the first fabric rack has sunk away, so that rack stands alone. 0 is in place and 1 is gone. */
+  private soloHide = 0;
+  /**
+   * How far the whole hall has sunk away. It stays sunk from the rack row all the way to the IP Transit map, so the hall
+   * never shows between them. 0 is the hall in place and 1 is gone.
+   */
+  private hallGone = 0;
+  private rack!: ServerRack;
+  /** The hall's lights with their full strength, so they can fade out while the rack has its own lighting. */
+  private hallLights: [THREE.Light, number][] = [];
   /** The equipment-install animation, while it plays. */
   private install: { time: number; end: number; orders: number[][] } | null = null;
   private introDone = false;
@@ -765,6 +832,10 @@ export class FabricStage {
   constructor(container: HTMLElement, options: FabricStageOptions) {
     this.container = container;
     this.requestedFocus = options.focus;
+    if (options.frame) {
+      this.frameNow = { ...options.frame };
+      this.frameGoal = { ...options.frame };
+    }
     if (options.journey) {
       this.journey = { hero: options.journey.hero, panel: options.journey.panel };
       this.journeyProgress = this.journeyGoal = clamp01(options.journey.progress);
@@ -801,11 +872,18 @@ export class FabricStage {
     this.buildSwitchFlow();
     this.buildContentLight();
     this.buildMetro();
+    // The rack is built first, because the IP Transit map carries one.
+    this.rack = buildServerRack(this.renderer);
+    this.model.add(this.rack.group, this.rack.lights);
     this.buildIpMap();
     this.buildVxcFlow();
     this.buildRouterFlow();
     this.scene.add(this.model);
 
+    // A page that opens on the Rack view shows only that rack, instead of building the hall and then sinking it.
+    this.soloHide = this.focus === 'rack' ? 1 : 0;
+    this.hallGone = this.focus === 'rack' || this.focus === 'ip-transit' ? 1 : 0;
+    this.applyHallClearing();
     this.applyFocus(true);
     this.target.copy(this.targetGoal);
     this.zoom = this.zoomGoal;
@@ -837,6 +915,29 @@ export class FabricStage {
   setFocus(focus: FabricFocus) {
     this.requestedFocus = focus;
     this.syncFocus();
+  }
+
+  /** Moves the model to another part of the canvas, given as shares of its width and height. */
+  setFrame(frame: FabricFrame) {
+    this.frameGoal = { ...frame };
+    this.settleUntil = performance.now() + 1400;
+  }
+
+  private updateFrame(dt: number) {
+    if (this.journey) return;
+    const k = 1 - Math.exp(-dt * 3.2);
+    for (const key of ['x', 'y', 'w', 'h'] as const) {
+      const gap = this.frameGoal[key] - this.frameNow[key];
+      this.frameNow[key] = Math.abs(gap) < 1e-4 ? this.frameGoal[key] : this.frameNow[key] + gap * k;
+    }
+    this.applyFrame();
+    this.refit();
+  }
+
+  private applyFrame() {
+    const { w, h } = this.size;
+    const f = this.frameNow;
+    this.viewRect = { x: f.x * w, y: f.y * h, w: f.w * w, h: f.h * h };
   }
 
   setJourneyLayout(layout: FabricJourneyLayout) {
@@ -883,6 +984,7 @@ export class FabricStage {
       if (Array.isArray(material)) material.forEach((m) => m.dispose());
       else material?.dispose?.();
     });
+    this.rack.dispose();
     this.contentTextures.forEach((texture) => texture?.dispose());
     this.flowTextures.forEach((texture) => texture.dispose());
     this.renderer.dispose();
@@ -892,7 +994,8 @@ export class FabricStage {
   }
 
   private buildLights() {
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#aebbc4', 1.75));
+    const sky = new THREE.HemisphereLight('#ffffff', '#aebbc4', 1.75);
+    this.scene.add(sky);
 
     const sun = new THREE.DirectionalLight('#ffffff', 1.9);
     sun.position.set(-5, 13, 7);
@@ -912,6 +1015,7 @@ export class FabricStage {
     const fill = new THREE.DirectionalLight('#dfeef2', 0.45);
     fill.position.set(8, 4, 8);
     this.scene.add(fill);
+    this.hallLights = [[sky, 1.75], [sun, 1.9], [fill, 0.45]];
   }
 
   private buildFloor() {
@@ -1294,11 +1398,27 @@ export class FabricStage {
     const camera = this.framing === 'full' ? FOCUS.overview : spec;
     this.targetGoal.set(...camera.target);
     this.zoomGoal = camera.zoom;
+    this.refit();
     this.azimuthGoal = THREE.MathUtils.degToRad(camera.azimuth);
     this.elevationGoal = THREE.MathUtils.degToRad(camera.elevation);
     this.applyLabelVisibility();
     this.settleUntil = performance.now() + 1800;
     if (immediate) this.updateTones(1);
+  }
+
+  /** A view with a `fit` zooms until that much of the model fills the frame, whatever shape the frame is. */
+  private refit() {
+    const fit = FOCUS[this.focus].fit;
+    if (!fit || this.framing === 'full') return;
+    const aspect = this.viewRect.w / this.viewRect.h;
+    const shown = Math.max(fit.h, (this.frameGoal.across ?? fit.w) / aspect);
+    this.zoomGoal = Math.max(MODEL_H, MODEL_W / aspect) / shown;
+    if (fit.top !== undefined) this.targetGoal.y = fit.top - shown / 2 + 0.03 * shown;
+    // Before the first frame the camera starts in the right place instead of moving to it.
+    if (!this.readySent) {
+      this.zoom = this.zoomGoal;
+      this.target.copy(this.targetGoal);
+    }
   }
 
   private applyLabelVisibility() {
@@ -1307,7 +1427,8 @@ export class FabricStage {
     const fits = !wholeHall || this.viewRect.w >= 560;
     this.labelsTravelling = this.isTravelling();
     for (const [id, el] of this.labelEls) {
-      const show = this.showLabels && fits && !this.building && !this.labelsTravelling && spec.labels.includes(id);
+      const waiting = this.focus === 'ip-transit' && !this.ipLabelsOn;
+      const show = this.showLabels && fits && !this.building && !this.labelsTravelling && !waiting && spec.labels.includes(id);
       el.style.opacity = show ? '1' : '0';
     }
   }
@@ -1690,20 +1811,44 @@ export class FabricStage {
     if (this.ipHide === goal) this.renderer.shadowMap.needsUpdate = true;
   }
 
+  /** The Rack view sinks the whole hall, floor included, and raises the single server rack in its place. */
+  private updateSoloClearing(on: boolean, hallOff: boolean, elapsed: number, now: number) {
+    const goal = on ? 1 : 0;
+    const hallGoal = hallOff ? 1 : 0;
+    if (this.soloHide === goal && this.hallGone === hallGoal) return;
+    const step = elapsed * 1.6;
+    const move = (value: number, to: number) => (to > value ? Math.min(to, value + step) : Math.max(to, value - step));
+    this.soloHide = move(this.soloHide, goal);
+    this.hallGone = move(this.hallGone, hallGoal);
+    this.applyHallClearing();
+    this.settleUntil = now + 400;
+    if (this.soloHide === goal && this.hallGone === hallGoal) this.renderer.shadowMap.needsUpdate = true;
+  }
+
   private applyHallClearing() {
     const front = Math.max(0.001, 1 - easeInOut(this.consultHide));
     const rest = Math.max(0.001, 1 - easeInOut(this.ipHide));
+    const solo = Math.max(0.001, 1 - easeInOut(this.hallGone));
     for (const cabinet of this.cabinets) {
       let scale = 1;
       if (/^(cu|nb)/.test(cabinet.id)) scale = Math.min(scale, front);
-      if (!cabinet.id.startsWith('fa')) scale = Math.min(scale, rest);
+      scale = Math.min(scale, rest);
+      scale = Math.min(scale, solo);
       cabinet.group.scale.setScalar(scale);
       cabinet.group.visible = scale > 0.02;
     }
     for (const part of [this.floorGroup, this.cablingGroup, this.virtualGroup]) {
-      part.scale.y = rest;
-      part.visible = rest > 0.02;
+      const scale = Math.min(rest, solo);
+      part.scale.y = scale;
+      part.visible = scale > 0.02;
     }
+    const shown = easeInOut(this.soloHide);
+    this.rack.group.scale.setScalar(Math.max(0.001, shown));
+    this.rack.group.visible = shown > 0.02;
+    // The rack has its own studio lighting, so the hall's lights fade out as it comes in. The IP Transit map uses it too.
+    const studio = Math.min(1, shown + easeInOut(this.ipHide));
+    this.rack.setLight(studio);
+    for (const [light, strength] of this.hallLights) light.intensity = strength * (1 - studio);
   }
 
   private updateConsult(elapsed: number, now: number) {
@@ -2410,51 +2555,183 @@ export class FabricStage {
   }
 
   /** The map of Asia and a line to a place in each country. Hidden until the IP Transit view opens. */
+  /** One grass blade, standing up from the ground: a thin triangle, dark at its root and bright at its tip. */
+  private bladeGeometry() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.13, 0, 0, 0.13, 0, 0, 0, 1, 0.12], 3));
+    const root = new THREE.Color('#2c5a22');
+    const tip = new THREE.Color('#9bd05a');
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute([root.r, root.g, root.b, root.r, root.g, root.b, tip.r, tip.g, tip.b], 3));
+    geometry.computeVertexNormals();
+    return geometry;
+  }
+
+  /** The grass texture: a deep green with strokes of lighter and darker green, so the land reads as turf. */
+  private grassTexture() {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const random = seeded(31);
+      ctx.fillStyle = '#4a8a34';
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 2600; i++) {
+        const x = random() * size;
+        const y = random() * size;
+        const light = random();
+        ctx.strokeStyle = light > 0.5 ? `rgba(${120 + random() * 50},${180 + random() * 40},${70 + random() * 30},0.5)` : `rgba(${30 + random() * 25},${80 + random() * 30},${30 + random() * 20},0.55)`;
+        ctx.lineWidth = 1 + random() * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (random() - 0.5) * 4, y - 5 - random() * 9);
+        ctx.stroke();
+      }
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(1 / 0.9, 1 / 0.9);
+    texture.anisotropy = 4;
+    this.flowTextures.push(texture);
+    return texture;
+  }
+
   private buildIpMap() {
     const group = new THREE.Group();
     group.visible = false;
     this.model.add(group);
 
-    // The countries, flat on the ground, with Manila at the centre.
-    const outline = new THREE.LineBasicMaterial({ color: '#a9bcc8', transparent: true, opacity: 0 });
+    // Where the grass starts, and where the rack stands up before it carries itself to Manila.
+    const [startX, startZ] = mapPoint(104, 24);
+    const origin = new THREE.Vector2(startX, startZ);
+    const uniforms = { reveal: { value: 0 }, grow: { value: 0 }, time: { value: 0 }, origin: { value: origin } };
+    /** Makes a surface appear in a spreading circle around the start, so the land seems to grow outward. */
+    const spread = (material: THREE.Material) => {
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uReveal = uniforms.reveal;
+        shader.uniforms.uOrigin = uniforms.origin;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vMapPos;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMapPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vMapPos;\nuniform float uReveal;\nuniform vec2 uOrigin;')
+          .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (distance(vMapPos.xz, uOrigin) > uReveal) discard;');
+      };
+    };
+
+    // The countries, as thick slabs of turf with Manila at the centre: grass on top and soil at the edges.
+    const grass = this.grassTexture();
+    const soil = new THREE.MeshLambertMaterial({ color: '#6a5237' });
+    spread(soil);
     const fills: IpScene['fills'] = [];
+    const triangles: number[] = [];
+    const areas: number[] = [];
+    let total = 0;
+    let radius = 1;
     for (const country of ASIA) {
-      const material = new THREE.MeshBasicMaterial({ color: IP_COLORS.land.clone(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-      fills.push({ name: country.name, material });
+      const top = new THREE.MeshLambertMaterial({ map: grass, color: IP_COLORS.land.clone() });
+      spread(top);
+      fills.push({ name: country.name, material: top });
       for (const ring of country.rings) {
-        const shape = new THREE.Shape();
-        const edge: number[] = [];
+        const points: THREE.Vector2[] = [];
         for (let i = 0; i < ring.length; i += 2) {
           const [x, z] = mapPoint(ring[i], ring[i + 1]);
-          if (i === 0) shape.moveTo(x, -z);
-          else shape.lineTo(x, -z);
-          edge.push(x, 0.01, z);
+          points.push(new THREE.Vector2(x, -z));
+          radius = Math.max(radius, Math.hypot(x - startX, z - startZ));
         }
-        const land = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
-        land.rotation.x = -Math.PI / 2;
-        land.position.y = 0.004;
-        group.add(land);
-        const border = new THREE.BufferGeometry();
-        border.setAttribute('position', new THREE.Float32BufferAttribute(edge, 3));
-        group.add(new THREE.LineLoop(border, outline));
+        const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(points), { depth: LAND_TOP, bevelEnabled: false }), [top, soil]);
+        slab.rotation.x = -Math.PI / 2;
+        group.add(slab);
+        // Cut the same land into triangles, so grass can be scattered over it in proportion to its area.
+        for (const face of THREE.ShapeUtils.triangulateShape(points, [])) {
+          const [a, b, c] = face.map((index) => points[index]);
+          const area = Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+          triangles.push(a.x, a.y, b.x, b.y, c.x, c.y);
+          total += area;
+          areas.push(total);
+        }
       }
     }
 
-    // A soft shadow under the rack.
-    const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(1, 28),
-      new THREE.MeshBasicMaterial({ color: '#0b2536', transparent: true, opacity: 0.16, depthWrite: false }),
-    );
+    // Grass blades over all of it. Each blade has its own moment to start growing, which spreads outward with the land.
+    const count = Math.min(30000, Math.floor(total * 420));
+    const blades = new THREE.InstancedMesh(this.bladeGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), count);
+    blades.frustumCulled = false;
+    const delays = new Float32Array(count);
+    const random = seeded(808);
+    const tint = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const pick = random() * total;
+      let low = 0;
+      let high = areas.length - 1;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (areas[mid] < pick) low = mid + 1;
+        else high = mid;
+      }
+      const t = low * 6;
+      let u = random();
+      let v = random();
+      if (u + v > 1) {
+        u = 1 - u;
+        v = 1 - v;
+      }
+      const x = triangles[t] + u * (triangles[t + 2] - triangles[t]) + v * (triangles[t + 4] - triangles[t]);
+      const y = triangles[t + 1] + u * (triangles[t + 3] - triangles[t + 1]) + v * (triangles[t + 5] - triangles[t + 1]);
+      const size = 0.06 + random() * 0.1;
+      this.quaternion.setFromAxisAngle(UP, random() * Math.PI * 2);
+      this.matrix.compose(this.scratch.set(x, LAND_TOP, -y), this.quaternion, this.scale.set(size, size, size));
+      blades.setMatrixAt(i, this.matrix);
+      blades.setColorAt(i, tint.setHSL(0.23 + random() * 0.1, 0.5 + random() * 0.2, 0.42 + random() * 0.18));
+      delays[i] = (Math.hypot(x - startX, -y - startZ) / radius) * IP.grassTime + random() * 0.45;
+    }
+    blades.geometry.setAttribute('aDelay', new THREE.InstancedBufferAttribute(delays, 1));
+    (blades.material as THREE.MeshLambertMaterial).onBeforeCompile = (shader) => {
+      shader.uniforms.uGrow = uniforms.grow;
+      shader.uniforms.uTime = uniforms.time;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aDelay;\nuniform float uGrow;\nuniform float uTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `vec3 transformed = vec3(position);
+          float grown = clamp((uGrow - aDelay) / 0.7, 0.0, 1.0);
+          grown = 1.0 - pow(1.0 - grown, 3.0);
+          transformed.y *= grown;
+          transformed.x += sin(uTime * 1.7 + aDelay * 11.0) * 0.2 * position.y * position.y * grown;`,
+        );
+    };
+    group.add(blades);
+
+    // A soft shadow under the rack, which follows it as it moves.
+    const dark = document.createElement('canvas');
+    dark.width = dark.height = 128;
+    const paint = dark.getContext('2d');
+    if (paint) {
+      const gradient = paint.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gradient.addColorStop(0, 'rgba(6,18,10,0.6)');
+      gradient.addColorStop(0.55, 'rgba(6,18,10,0.28)');
+      gradient.addColorStop(1, 'rgba(6,18,10,0)');
+      paint.fillStyle = gradient;
+      paint.fillRect(0, 0, 128, 128);
+    }
+    const shadowTexture = new THREE.CanvasTexture(dark);
+    this.flowTextures.push(shadowTexture);
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2;
-    shadow.scale.set(0.9, 0.6, 1);
-    shadow.position.y = 0.012;
+    shadow.visible = false;
     group.add(shadow);
 
-    // One line from the top of the fabric rack to a place in each country.
-    const start = new THREE.Vector3(0, CAB_H + 0.01, 0);
+    // The realistic rack that carries itself to Manila.
+    const rack = this.rack.single;
+    rack.group.visible = false;
+    group.add(rack.group);
+
+    // One line from the top of the rack to a place in each country.
+    const start = new THREE.Vector3(0, LAND_TOP + CAB_H * MAP_RACK + 0.02, 0);
     const lines: IpLine[] = DESTINATIONS.map((place) => {
       const [x, z] = mapPoint(place.lon, place.lat);
-      const end = new THREE.Vector3(x, 0.03, z);
+      const end = new THREE.Vector3(x, LAND_TOP + 0.04, z);
       const distance = Math.hypot(x, z);
       const control = start.clone().add(end).multiplyScalar(0.5);
       control.y = 1.0 + distance * 0.5;
@@ -2470,14 +2747,14 @@ export class FabricStage {
       halo.visible = false;
       group.add(halo);
       const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.03, 16), new THREE.MeshBasicMaterial({ color: IP_COLORS.line.clone() }));
-      marker.position.set(x, 0.02, z);
+      marker.position.set(x, LAND_TOP + 0.03, z);
       group.add(marker);
       const ripple = new THREE.Mesh(
         new THREE.RingGeometry(0.09, 0.115, 32),
         new THREE.MeshBasicMaterial({ color: IP_COLORS.lit.clone(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
       );
       ripple.rotation.x = -Math.PI / 2;
-      ripple.position.set(x, 0.03, z);
+      ripple.position.set(x, LAND_TOP + 0.05, z);
       ripple.visible = false;
       group.add(ripple);
       return { place, curve, line, halo, marker, ripple, distance, length: curve.getLength() };
@@ -2515,7 +2792,7 @@ export class FabricStage {
       group.add(mesh);
     }
 
-    this.ipScene = { group, fills, outline, lines, core, glow, trafficCore, trafficGlow };
+    this.ipScene = { group, fills, lines, core, glow, trafficCore, trafficGlow, uniforms, radius, start: origin, shadow, rack };
   }
 
   private updateIp(elapsed: number, now: number) {
@@ -2524,16 +2801,44 @@ export class FabricStage {
     if (on !== this.ipOn) {
       this.ipOn = on;
       this.ipTime = 0;
+      this.ipLabelsOn = false;
       if (scene) scene.group.visible = on;
+      this.applyLabelVisibility();
     }
     this.updateIpClearing(on, elapsed, now);
     if (!scene || !on) return;
 
     this.ipTime += elapsed;
     const t = this.ipTime;
-    const mapIn = clamp01((t - 0.2) / 0.8);
-    scene.outline.opacity = 0.9 * mapIn;
-    for (const fill of scene.fills) fill.material.opacity = mapIn;
+
+    // The grass spreads out from where the rack will stand, and each blade grows as the land reaches it.
+    const spreading = t - IP.grassAt;
+    scene.uniforms.reveal.value = clamp01(spreading / IP.grassTime) * scene.radius * 1.05;
+    scene.uniforms.grow.value = spreading;
+    scene.uniforms.time.value = this.reduced ? 0 : t;
+
+    // The rack rises out of the ground, carries itself to Manila, and opens its door once it is there.
+    const rise = easeOut(clamp01((t - IP.riseAt) / IP.rise));
+    const travel = easeInOut(clamp01((t - IP.travelAt) / IP.travel));
+    const standing = scene.rack.group;
+    standing.visible = rise > 0;
+    standing.scale.set(MAP_RACK, Math.max(0.001, rise) * MAP_RACK, MAP_RACK);
+    const x = THREE.MathUtils.lerp(scene.start.x, 0, travel);
+    const z = THREE.MathUtils.lerp(scene.start.y, 0, travel);
+    standing.position.set(x, LAND_TOP + Math.sin(Math.PI * travel) * 0.3, z);
+    scene.rack.open(easeInOut(clamp01((t - IP.lead) / IP.open)));
+    scene.shadow.visible = rise > 0;
+    scene.shadow.position.set(x, LAND_TOP + 0.01, z);
+    scene.shadow.scale.set(0.62 * MAP_RACK * rise, 0.88 * MAP_RACK * rise, 1);
+    // The shadows are drawn once, so draw them again while the rack moves.
+    if (t < IP.lead + IP.open + 0.3) this.renderer.shadowMap.needsUpdate = true;
+
+    // The city names come in once the rack is in place and the lines are about to start.
+    const labels = t > IP.lead;
+    if (labels !== this.ipLabelsOn) {
+      this.ipLabelsOn = labels;
+      this.applyLabelVisibility();
+    }
 
     let lastDone = 0;
     const arrivals: number[] = [];
@@ -2606,7 +2911,7 @@ export class FabricStage {
     scene.trafficCore.instanceMatrix.needsUpdate = true;
     scene.trafficGlow.instanceMatrix.needsUpdate = true;
 
-    // With reduced motion the view redraws until the traffic has run for a while, then holds still.
+    // The view keeps drawing while the grass sways and the traffic runs. With reduced motion it runs for a while, then holds still.
     if (!this.reduced || t < lastDone + IP.reducedTraffic) this.settleUntil = now + 400;
   }
 
@@ -3050,6 +3355,7 @@ export class FabricStage {
   }
 
   private updateCamera(dt: number) {
+    this.updateFrame(dt);
     const k = 1 - Math.exp(-dt * 3.2);
     this.target.lerp(this.targetGoal, k);
     this.zoom += (this.zoomGoal - this.zoom) * k;
@@ -3072,6 +3378,60 @@ export class FabricStage {
     this.camera.lookAt(this.target);
     this.updateFrustum();
     this.camera.updateMatrixWorld();
+    this.updateLens();
+    this.updateFade();
+  }
+
+  /**
+   * Places the lens so the rack fills the frame exactly as the flat camera would. The lens starts almost flat
+   * and widens as the rack comes in, so the picture never jumps when the hall gives way to the rack.
+   */
+  private updateLens() {
+    const mix = easeInOut(Math.min(1, this.soloHide + this.ipHide));
+    if (mix < 0.001) {
+      this.view = this.camera;
+      return;
+    }
+    const fov = Math.exp(THREE.MathUtils.lerp(Math.log(FLAT_FOV), Math.log(RACK_FOV), mix));
+    const distance = (this.camera.top - this.camera.bottom) / 2 / Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+    this.lens.fov = fov;
+    this.lens.aspect = this.size.w / this.size.h;
+    this.lens.near = Math.max(0.1, distance - 12);
+    this.lens.far = distance + 16;
+    // The frame may sit anywhere in the canvas, so the target is moved to the frame's centre.
+    const { w, h } = this.size;
+    this.lens.setViewOffset(w, h, w / 2 - (this.viewRect.x + this.viewRect.w / 2), h / 2 - (this.viewRect.y + this.viewRect.h / 2), w, h);
+    this.lens.position.copy(this.camera.position).sub(this.target).normalize().multiplyScalar(distance).add(this.target);
+    this.lens.lookAt(this.target);
+    this.lens.updateProjectionMatrix();
+    this.lens.updateMatrixWorld();
+    this.view = this.lens;
+  }
+
+  /**
+   * Fades the row of racks away from the open one in the middle, so the last rack on screen is almost gone. The page
+   * behind the model is one flat colour, so fading the picture is the same as fading each rack, and every rack gets
+   * its own step along the way.
+   */
+  private updateFade() {
+    const shown = easeInOut(this.soloHide);
+    let css = 'none';
+    if (shown > 0.001) {
+      const { x, center } = this.rack.row;
+      const across = x.map((cx) => (this.probe.set(cx, 1, 0).project(this.view).x * 0.5 + 0.5) * this.size.w);
+      // How many racks fit across half the model's frame decides how fast they fade.
+      const width = Math.max(1, Math.abs(across[center + 1] - across[center]));
+      const span = Math.min(6, Math.max(1.5, (this.viewRect.w / 2 / width) * 1.4));
+      const stops = across.map((px, i) => {
+        const fade = Math.pow(Math.max(0, 1 - Math.abs(i - center) / span), 1.2);
+        return `rgba(0,0,0,${(1 - shown + shown * fade).toFixed(2)}) ${px.toFixed(0)}px`;
+      });
+      css = `linear-gradient(90deg, ${stops.join(', ')})`;
+    }
+    if (css === this.lastMask) return;
+    this.lastMask = css;
+    this.container.style.maskImage = css;
+    this.container.style.webkitMaskImage = css;
   }
 
   /** Fits the model to the current frame, without resizing the canvas. */
@@ -3147,7 +3507,7 @@ export class FabricStage {
       if (!spec.labels.includes(def.id)) continue;
       const el = this.labelEls.get(def.id);
       if (!el) continue;
-      this.scratch.set(...def.at).project(this.camera);
+      this.scratch.set(...def.at).project(this.view);
       const x = (this.scratch.x * 0.5 + 0.5) * w;
       const y = (-this.scratch.y * 0.5 + 0.5) * h;
       el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
@@ -3176,7 +3536,8 @@ export class FabricStage {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, narrow ? 1.75 : 2));
     this.renderer.setSize(w, h, false);
     if (this.journey) this.applyJourneyFrame();
-    else this.viewRect = { x: 0, y: 0, w, h };
+    else this.applyFrame();
+    this.refit();
     this.updateFrustum();
     this.applyLabelVisibility();
     this.settleUntil = performance.now() + 400;
@@ -3234,6 +3595,12 @@ export class FabricStage {
     this.updateJourney(dt);
     this.updateIntro(Math.min(0.12, sinceLast), now);
     this.updateInstall(Math.min(0.12, sinceLast), now);
+    this.updateSoloClearing(this.focus === 'rack', this.focus === 'rack' || this.focus === 'ip-transit', Math.min(0.12, sinceLast), now);
+    if (this.rack.update(Math.min(0.12, sinceLast), this.focus === 'rack', this.reduced)) {
+      this.settleUntil = now + 400;
+      // The shadows are drawn once, so draw them again while the door and servers move.
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.updateConsult(Math.min(0.12, sinceLast), now);
     this.updateSwitchFlow(Math.min(0.12, sinceLast), now);
     this.updateContentLight(Math.min(0.12, sinceLast), now);
@@ -3244,7 +3611,7 @@ export class FabricStage {
     this.updateTones(1 - Math.exp(-dt * 5));
     this.updatePulses();
     this.updateCamera(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.view);
     this.updateLabels();
 
     if (!this.readySent) {

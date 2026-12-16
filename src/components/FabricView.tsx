@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import type { FabricFocus } from '../three/FabricStage';
+import type { FabricFocus, FabricFrame } from '../three/FabricStage';
 import fabricStill from '../assets/fabric-still.webp';
 import { FABRIC_DESCRIPTIONS } from './fabricDescriptions';
 
@@ -12,6 +12,8 @@ interface FabricViewProps {
   labels?: boolean;
   /** 'focus' moves the camera to the service. 'full' keeps the whole hall in frame. */
   framing?: 'focus' | 'full';
+  /** Where the model sits in the canvas, as shares of its width and height. The default is the whole canvas. */
+  frame?: FabricFrame;
   className?: string;
 }
 
@@ -19,7 +21,7 @@ interface FabricViewProps {
  * The interconnection hall model. Starts loading shortly before it scrolls into
  * view, and falls back to a still image on devices without WebGL.
  */
-export const FabricView: React.FC<FabricViewProps> = ({ focus = 'overview', labels = true, framing = 'focus', className = '' }) => {
+export const FabricView: React.FC<FabricViewProps> = ({ focus = 'overview', labels = true, framing = 'focus', frame, className = '' }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [ready, setReady] = useState(false);
@@ -55,6 +57,7 @@ export const FabricView: React.FC<FabricViewProps> = ({ focus = 'overview', labe
             focus={focus}
             showLabels={labels}
             framing={framing}
+            frame={frame}
             onReady={() => setReady(true)}
             onFailed={() => setFailed(true)}
           />

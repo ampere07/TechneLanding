@@ -6,6 +6,8 @@ import itapAudience from '../assets/blog/2nddd.jpg';
 import itapRoom from '../assets/blog/2ndddd.jpg';
 import bgpTitle from '../assets/blog/3rdd.jpg';
 import bgpRules from '../assets/blog/3rd.jpg';
+import getafixSigning from '../assets/blog/getafix-signing.jpg';
+import getafixHandshake from '../assets/blog/getafix-handshake.jpg';
 
 /**
  * A piece of an article, in the order it is shown. Text can mark *italic* and **bold** with asterisks,
@@ -27,6 +29,8 @@ export interface BlogPost {
   date: string;
   /** The picture on the article's card in the list. */
   image: string;
+  /** The day the article went up, as YYYY-MM-DD. The home page points to it for a week after this day. */
+  announced?: string;
   blocks: BlogBlock[];
   /** Links to the events, when there are any. */
   eventsHeading?: string;
@@ -34,6 +38,47 @@ export interface BlogPost {
 }
 
 export const BLOG_POSTS: BlogPost[] = [
+  {
+    slug: 'techne-consulting-is-now-a-partner-of-getafix',
+    title: 'Techne Consulting Is Now a Peering Partner of GetaFIX',
+    event: 'Peering partnership with GetaFIX',
+    date: 'December 2026',
+    announced: '2026-12-16',
+    summary:
+      'Techne Consulting has signed on as a GetaFIX peering partner, so we can exchange traffic directly with Philippine networks and keep our customers seamlessly connected.',
+    image: getafixHandshake,
+    blocks: [
+      { type: 'p', text: 'We are proud to announce that *Techne Consulting is now a partner of GetaFIX*.' },
+      {
+        type: 'figure',
+        src: getafixSigning,
+        alt: 'Two men sit at a wooden table and sign service agreements in front of a GetaFIX banner that reads When we share, everyone wins',
+        caption: 'Signing the service agreement with GetaFIX',
+      },
+      {
+        type: 'p',
+        text: 'Techne provides network consulting, IP transit, and data center services, and brings its expertise in *Border Gateway Protocol (BGP)* and *peering design* to every network it works on.',
+      },
+      {
+        type: 'p',
+        text: 'With GetaFIX as our peering partner, Techne can now *exchange traffic directly with Philippine networks*, ensuring seamless connectivity for our customers.',
+      },
+      {
+        type: 'quote',
+        text: 'We share GetaFIX’s belief that *when we share, everyone wins.*',
+      },
+      {
+        type: 'figure',
+        src: getafixHandshake,
+        alt: 'The two men shake hands and smile at the table, with the signed agreements and pens in front of them and the GetaFIX banner behind',
+        caption: 'Sealing the partnership with a handshake',
+      },
+      {
+        type: 'p',
+        text: 'The partnership extends what we can offer our customers, from network design and BGP engineering to IP transit and data center services, with direct peering behind all of it.',
+      },
+    ],
+  },
   {
     slug: 'from-peering-advocacy-to-practical-bgp-operations',
     title: 'From Peering Advocacy to Practical BGP Operations',
