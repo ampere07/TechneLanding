@@ -32,13 +32,30 @@ const REDUCED_MOVE_MS = 450;
  * every screen has to be drawn again. With reduced motion it moves in steps of two seconds.
  */
 const DATA_MS = 80;
-const OVERVIEW_DATA_MS = 125;
 const REDUCED_DATA_MS = 500;
+/**
+ * The most monitors repainted on one step. Each costs a few milliseconds of the main thread to send to the graphics
+ * chip, whatever its size, and the pictures that move fastest take turns, so no step is long enough to drop a frame.
+ */
+const PER_STEP = 2;
+const PER_STEP_REDUCED = 6;
 /** If frames take longer than this on average the device is struggling: the room drops to a lower quality for good. */
 const SLOW_FRAME_MS = 40;
 /** The walk in through the door when the page opens. Reduced motion gets a short one with no bobbing. */
 const INTRO_MS = 4200;
 const REDUCED_INTRO_MS = 1400;
+/** The lights going out or coming on, and the pictures on the monitors changing with them. */
+const THEME_MS = 900;
+const REDUCED_THEME_MS = 250;
+/**
+ * The monitors are drawn with few pixels while the whole room is in view, where each is a small part of the picture,
+ * and with many once one is chosen. Sending a monitor's picture to the graphics chip is the costliest thing the room does.
+ */
+const DETAIL_SCALE = 1.3;
+const LAMP_ON = new THREE.Color('#fbfcfd');
+const LAMP_OFF = new THREE.Color('#222528');
+const DAY = new THREE.Color('#2a2d30');
+const NIGHT = new THREE.Color('#050607');
 /** How blurred the room gets, in CSS pixels, once a screen is chosen. The copy is drawn this much larger so the blur has pixels to read at the edges. */
 const BLUR = 9;
 const BLUR_MARGIN = 24;
@@ -167,6 +184,10 @@ export class ControlRoom {
   private frameRequest = 0;
   private move: { start: number; ms: number; from: Pose; to: Pose; walk?: boolean } | null = null;
   private dark = getTheme() === 'dark';
+  /** How dark the room is right now, from 0 (day) to 1 (night). It follows `dark` over `THEME_MS`. */
+  private mix = this.dark ? 1 : 0;
+  /** While the room changes theme: the old pictures of the monitors, fading out on top of the new ones. */
+  private themeFade: { start: number; ms: number; from: number; to: number; waiting: number[]; overlays: { mesh: THREE.Mesh; start: number }[] } | null = null;
   private readonly unsubscribeTheme: () => void;
   private lampMaterial!: THREE.MeshBasicMaterial;
   private hemisphere!: THREE.HemisphereLight;
@@ -175,13 +196,20 @@ export class ControlRoom {
   private spill!: THREE.PointLight;
   private wallGlow!: THREE.PointLight;
   /** Each screen's moving picture and the texture it is uploaded to. */
-  private readonly live: { id: string; screen: LiveScreen; texture: THREE.CanvasTexture }[] = [];
+  private readonly live: { id: string; screen: LiveScreen; texture: THREE.CanvasTexture; overview: number; scale: number }[] = [];
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   /** Something besides the data changed (a hover, a resize), so the next frame has to be drawn. */
   private dirty = false;
   /** The blurred copy of the room is out of date and has to be drawn again. */
   private blurStale = false;
   private lastData = 0;
+  /** False until every material is compiled and the walk begins. */
+  private started = false;
+  private disposed = false;
+  /** The margin around the blurred copy, in device pixels. */
+  private blurEdge = 0;
+  /** Where the next step starts looking for a monitor to repaint, so every monitor gets its turn. */
+  private cursor = 0;
   private lastFrame = 0;
   private frames = 0;
   /** The average time between frames, in milliseconds. */
@@ -230,13 +258,26 @@ export class ControlRoom {
     this.setDark(this.dark, true);
 
     this.resize();
-    // The room opens with a walk in through the door and up to the desk.
-    const reduced = this.reducedMotion.matches;
-    this.move = { start: performance.now(), ms: reduced ? REDUCED_INTRO_MS : INTRO_MS, from: this.introPose(), to: this.homePose(), walk: !reduced };
-    this.apply(this.move.from);
-    this.render();
-    this.frameRequest = requestAnimationFrame(this.tick);
-    options.onReady();
+    // Everything is compiled for the graphics chip before anything is shown. Compiled lazily, as parts of the room
+    // came into view during the walk, each new kind of surface would stall a frame or more. The hover frames are
+    // never visible at this point, so they are shown for this once, to be compiled with the rest.
+    this.halos.forEach((halo) => (halo.visible = true));
+    this.renderer
+      .compileAsync(this.scene, this.camera)
+      .catch(() => undefined)
+      .then(() => {
+        if (this.disposed) return;
+        this.halos.forEach((halo) => (halo.visible = false));
+        this.started = true;
+        // The room opens with a walk in through the door and up to the desk.
+        const from = this.introPose();
+        this.apply(from);
+        this.render();
+        const reduced = this.reducedMotion.matches;
+        this.move = { start: performance.now(), ms: reduced ? REDUCED_INTRO_MS : INTRO_MS, from, to: this.homePose(), walk: !reduced };
+        this.frameRequest = requestAnimationFrame(this.tick);
+        options.onReady();
+      });
   }
 
   /**
@@ -245,22 +286,73 @@ export class ControlRoom {
    */
   private setDark(dark: boolean, first = false) {
     if (dark === this.dark && !first) return;
+    this.endFade();
     this.dark = dark;
-    this.lampMaterial.color.set(dark ? '#222528' : '#fbfcfd');
-    this.hemisphere.intensity = dark ? 0.03 : 0.7;
-    this.sun.intensity = dark ? 0 : 1.5;
-    this.scene.environmentIntensity = dark ? 0.02 : 0.35;
-    (this.scene.background as THREE.Color).set(dark ? '#050607' : '#2a2d30');
-    this.spill.intensity = dark ? 6 : 3;
-    this.wallGlow.intensity = dark ? 7 : 0;
-    const now = performance.now() / 1000;
-    for (const { screen, texture } of this.live) {
-      screen.setDark(dark);
-      screen.update(now);
-      texture.needsUpdate = true;
+    const to = dark ? 1 : 0;
+    if (first) {
+      this.mix = to;
+      this.applyLight(to);
+    } else {
+      // The lights start to fade now. The monitors change picture one at a time on the frames that follow, the one
+      // being looked at first, because changing all twelve at once would stall a frame or more.
+      const waiting = this.live.map((_, index) => index).filter((index) => this.live[index].screen.dark !== dark);
+      waiting.sort((a, b) => Number(this.live[b].id === this.selected) - Number(this.live[a].id === this.selected));
+      const ms = this.reducedMotion.matches ? REDUCED_THEME_MS : THEME_MS;
+      this.themeFade = { start: performance.now(), ms, from: this.mix, to, waiting, overlays: [] };
     }
-    this.blurStale = true;
     this.dirty = true;
+  }
+
+  /** Puts a monitor's old picture on a plane in front of it, which fades away to show the new picture. */
+  private swapPicture(index: number, now: number) {
+    const { id, screen, texture } = this.live[index];
+    const overlay = this.snapshot(id, screen.canvas);
+    screen.setDark(this.dark);
+    screen.update(now / 1000);
+    texture.needsUpdate = true;
+    return overlay;
+  }
+
+  private snapshot(id: string, canvas: HTMLCanvasElement) {
+    const group = this.byId.get(id)!;
+    const { w, h } = group.userData as { w: number; h: number };
+    // Half the size: it is only seen fading out.
+    const copy = document.createElement('canvas');
+    copy.width = Math.ceil(canvas.width / 2);
+    copy.height = Math.ceil(canvas.height / 2);
+    copy.getContext('2d')!.drawImage(canvas, 0, 0, copy.width, copy.height);
+    const material = new THREE.MeshBasicMaterial({ map: canvasTexture(copy), transparent: true, depthWrite: false, toneMapped: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+    mesh.position.z = 0.0035;
+    mesh.raycast = () => undefined;
+    group.add(mesh);
+    return mesh;
+  }
+
+  /** Sets every light in the room for how dark it is, from 0 (day) to 1 (night). */
+  private applyLight(mix: number) {
+    const lerp = (day: number, night: number) => day + (night - day) * mix;
+    this.lampMaterial.color.copy(LAMP_ON).lerp(LAMP_OFF, mix);
+    this.hemisphere.intensity = lerp(0.7, 0.03);
+    this.sun.intensity = lerp(1.5, 0);
+    this.scene.environmentIntensity = lerp(0.35, 0.02);
+    (this.scene.background as THREE.Color).copy(DAY).lerp(NIGHT, mix);
+    this.spill.intensity = lerp(3, 6);
+    this.wallGlow.intensity = lerp(0, 7);
+  }
+
+  /** Ends a theme change: the old pictures are gone and the lights are where they were headed. */
+  private endFade() {
+    const fade = this.themeFade;
+    if (!fade) return;
+    this.themeFade = null;
+    for (const { mesh } of fade.overlays) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      const material = mesh.material as THREE.MeshBasicMaterial;
+      material.map?.dispose();
+      material.dispose();
+    }
   }
 
   // ---------------------------------------------------------------- the room
@@ -408,7 +500,7 @@ export class ControlRoom {
     const screen = createScreen(spec.kind, spec.group === 'tablet', scale, this.dark);
     screen.update(performance.now() / 1000);
     const texture = canvasTexture(screen.canvas);
-    this.live.push({ id: spec.id, screen, texture });
+    this.live.push({ id: spec.id, screen, texture, overview: scale, scale });
     const picture = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
     picture.position.z = 0.002;
     // A teal frame over the bezel, a little wider than it, shown while the pointer is over the screen.
@@ -439,7 +531,7 @@ export class ControlRoom {
     const gap = 0.05;
     this.box(3 * pw + 0.3, 2 * ph + 0.3, 0.06, new THREE.MeshStandardMaterial({ color: '#0d0e0f', roughness: 0.8 }), [0, WALL_Y, WALL_Z - 0.03]);
     wall.forEach((spec, i) => {
-      const group = this.addScreen(spec, pw, ph, 0.05, 0.012, 1.3);
+      const group = this.addScreen(spec, pw, ph, 0.05, 0.012, 0.8);
       group.position.set(((i % 3) - 1) * (pw + gap), WALL_Y + (0.5 - Math.floor(i / 3)) * (ph + gap), WALL_Z);
     });
 
@@ -449,7 +541,7 @@ export class ControlRoom {
     const lift = 0.11;
     desk.forEach((spec, i) => {
       const theta = (i - (desk.length - 1) / 2) * 0.205;
-      const group = this.addScreen(spec, mw, mh, 0.03, 0.011, 1);
+      const group = this.addScreen(spec, mw, mh, 0.03, 0.011, 0.65);
       group.position.copy(polar(R - 0.05, theta)).setY(DESK_TOP + lift + mh / 2);
       group.rotation.y = -theta;
       const neck = new THREE.Mesh(new THREE.BoxGeometry(0.05, lift + mh * 0.4, 0.025), metal);
@@ -475,7 +567,7 @@ export class ControlRoom {
       const tw = 0.3;
       const th = 0.225;
       const tilt = 1.0;
-      const group = this.addScreen(tablet, tw, th, 0.018, 0.014, 1.3);
+      const group = this.addScreen(tablet, tw, th, 0.018, 0.014, 0.65);
       group.position.copy(polar(R - 0.6, 0)).setY(DESK_TOP + Math.sin(tilt) * (th / 2) + 0.02);
       group.rotation.x = -tilt;
     }
@@ -576,6 +668,7 @@ export class ControlRoom {
     this.setBlurred(false);
     this.selected = id;
     this.halos.forEach((halo, key) => (halo.visible = key === this.hovered && key !== id));
+    if (id) this.setDetail(id, true);
     const to = id ? this.screenPose(id) : this.homePose();
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.move = { start: performance.now(), ms: reduced ? REDUCED_MOVE_MS : MOVE_MS, from: this.currentPose(), to };
@@ -588,6 +681,7 @@ export class ControlRoom {
    * that screen on a transparent background, so it stays sharp on top and the rest of the room is not drawn again.
    */
   private render() {
+    if (!this.started) return;
     if (!this.blurred || !this.selected) return this.renderer.render(this.scene, this.camera);
 
     if (this.blurStale) {
@@ -596,9 +690,16 @@ export class ControlRoom {
       const source = this.renderer.domElement;
       const layer = this.blurLayer;
       const g = layer.getContext('2d')!;
-      // Stretched first to fill the margin, then the exact picture on top of it.
-      g.drawImage(source, 0, 0, layer.width, layer.height);
-      g.drawImage(source, (layer.width - source.width) / 2, (layer.height - source.height) / 2);
+      // The exact picture in the middle, and its outermost row of pixels stretched across the margin, so the blur
+      // has something to read at the edges.
+      const { width: W, height: H } = source;
+      const e = this.blurEdge;
+      g.drawImage(source, e, e);
+      g.drawImage(source, 0, 0, W, 1, e, 0, W, e);
+      g.drawImage(source, 0, H - 1, W, 1, e, e + H, W, e);
+      g.drawImage(source, 0, 0, 1, H, 0, e, e, H);
+      g.drawImage(source, W - 1, 0, 1, H, e + W, e, e, H);
+      for (const [x, y] of [[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]]) g.drawImage(source, x, y, 1, 1, x ? e + W : 0, y ? e + H : 0, e, e);
     }
 
     const keep = this.byId.get(this.selected);
@@ -629,16 +730,36 @@ export class ControlRoom {
     });
   }
 
+  /** Gives a monitor its full picture, or takes it back to the small one. */
+  private setDetail(id: string, on: boolean) {
+    const entry = this.live.find((item) => item.id === id)!;
+    const scale = on ? DETAIL_SCALE : entry.overview;
+    if (entry.scale === scale) return;
+    entry.scale = scale;
+    entry.screen.setScale(scale);
+    // The picture has a new size, and a texture cannot change size, so it is made again.
+    entry.texture.dispose();
+    entry.screen.update(performance.now() / 1000);
+    entry.texture.needsUpdate = true;
+  }
+
   /** Moves the data on every screen that can be seen. Returns whether any picture changed. */
   private updateScreens(now: number) {
     const t = this.reducedMotion.matches ? Math.floor(now / 2000) * 2 : now / 1000;
     let painted = false;
-    for (const { id, screen, texture } of this.live) {
+    const limit = this.reducedMotion.matches ? PER_STEP_REDUCED : this.slow ? 1 : PER_STEP;
+    let count = 0;
+    const total = this.live.length;
+    for (let n = 0; n < total && count < limit; n++) {
+      const index = (this.cursor + n) % total;
+      const { id, screen, texture } = this.live[index];
       // Behind the blur nobody can see the others.
       if (this.blurred && id !== this.selected) continue;
       if (screen.update(t)) {
         texture.needsUpdate = true;
         painted = true;
+        count++;
+        this.cursor = index + 1;
       }
     }
     return painted;
@@ -646,7 +767,7 @@ export class ControlRoom {
 
   private dataInterval() {
     if (this.reducedMotion.matches) return REDUCED_DATA_MS;
-    return (this.blurred ? DATA_MS : OVERVIEW_DATA_MS) * (this.slow ? 3 : 1);
+    return DATA_MS * (this.slow ? 3 : 1);
   }
 
   /** Watches how long frames take. A device that cannot keep up gets a lower pixel density and slower data, for good. */
@@ -686,14 +807,32 @@ export class ControlRoom {
       });
       if (k === 1) {
         this.move = null;
+        for (const { id } of this.live) this.setDetail(id, id === this.selected);
         this.setBlurred(true);
         this.emitFocus();
         this.options.onArrived();
       }
       draw = true;
     }
+    const fade = this.themeFade;
+    if (fade) {
+      if (fade.waiting.length) fade.overlays.push({ mesh: this.swapPicture(fade.waiting.shift()!, now), start: now });
+      const smooth = (k: number) => k * k * (3 - 2 * k);
+      this.mix = fade.from + (fade.to - fade.from) * smooth(Math.min(1, (now - fade.start) / fade.ms));
+      this.applyLight(this.mix);
+      let done = !fade.waiting.length && now - fade.start >= fade.ms;
+      for (const { mesh, start } of fade.overlays) {
+        const k = Math.min(1, (now - start) / fade.ms);
+        (mesh.material as THREE.MeshBasicMaterial).opacity = 1 - smooth(k);
+        if (k < 1) done = false;
+      }
+      // The blurred copy of the room is lit too, so it is drawn again for every step.
+      this.blurStale = true;
+      draw = true;
+      if (done) this.endFade();
+    }
     // The data stands still while the camera zooms, so the zoom gets the whole frame. It keeps moving during the walk in.
-    if ((!this.move || this.move.walk) && now - this.lastData >= this.dataInterval()) {
+    if ((!this.move || this.move.walk) && !this.themeFade && now - this.lastData >= this.dataInterval()) {
       this.lastData = now;
       if (this.updateScreens(now)) draw = true;
     }
@@ -705,7 +844,7 @@ export class ControlRoom {
     if (!w || !h) return;
     this.renderer.setSize(w, h);
     this.blurStale = true;
-    const edge = Math.round(BLUR_MARGIN * this.renderer.getPixelRatio());
+    const edge = (this.blurEdge = Math.round(BLUR_MARGIN * this.renderer.getPixelRatio()));
     this.blurLayer.width = this.renderer.domElement.width + edge * 2;
     this.blurLayer.height = this.renderer.domElement.height + edge * 2;
     Object.assign(this.blurLayer.style, {
@@ -763,8 +902,10 @@ export class ControlRoom {
   };
 
   dispose() {
+    this.disposed = true;
     cancelAnimationFrame(this.frameRequest);
     this.unsubscribeTheme();
+    this.endFade();
     this.resizeObserver.disconnect();
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointermove', this.onMove);

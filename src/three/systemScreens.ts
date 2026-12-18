@@ -520,8 +520,12 @@ export interface LiveScreen {
   canvas: HTMLCanvasElement;
   /** Paints the picture as it looks at time t, in seconds. Returns false, and paints nothing, if it has not changed since the last call. */
   update: (t: number) => boolean;
+  /** Whether the picture is the dark one. */
+  readonly dark: boolean;
   /** Switches between the light and the dark picture. The next update paints it. */
   setDark: (dark: boolean) => void;
+  /** Changes how many pixels the picture has. The canvas is cleared, so the next update paints it again. */
+  setScale: (scale: number) => void;
 }
 
 export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, dark: boolean): LiveScreen => {
@@ -529,8 +533,8 @@ export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, d
   const spec = KINDS[kind];
   const canvasOf = () => {
     const canvas = document.createElement('canvas');
-    canvas.width = w * scale;
-    canvas.height = h * scale;
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
     return canvas;
   };
 
@@ -549,6 +553,9 @@ export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, d
   let last = NaN;
   return {
     canvas,
+    get dark() {
+      return dark;
+    },
     update(t) {
       const step = Math.floor(t * spec.rate);
       if (step === last) return false;
@@ -564,6 +571,16 @@ export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, d
     setDark(next) {
       if (next === dark) return;
       dark = next;
+      paintBase();
+      last = NaN;
+    },
+    setScale(next) {
+      if (next === scale) return;
+      scale = next;
+      for (const c of [base, canvas]) {
+        c.width = Math.round(w * scale);
+        c.height = Math.round(h * scale);
+      }
       paintBase();
       last = NaN;
     },
