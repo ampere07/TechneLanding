@@ -52,6 +52,10 @@ const PAGES: Record<string, PageMeta> = {
     title: 'Network Buildout | Completed ISP Deployments | Techne',
     description: 'Completed network deployments by Techne for ISPs across the Philippines: core and distribution networks, monitoring, data center presence and DWDM transport.',
   },
+  [PANEL_IDS.SYSTEM]: {
+    title: 'System | Network Operations Tools | Techne',
+    description: 'A model of a network operations room showing the monitoring, flow, logging, DNS and alerting tools Techne deploys and supports for ISPs and enterprises.',
+  },
   [PANEL_IDS.FAQ]: {
     title: 'FAQ | Techne',
     description: 'Answers about where Techne operates, IP transit requirements, NTC compliance and how we work with your network.',

@@ -59,7 +59,7 @@ Each kind of content has its own face. A page uses at most three, and every face
 ## 3D model
 `src/three/FabricStage.ts` draws one axonometric scale model of an interconnection hall, shown through `FabricView`.
 
-- It is the only 3D object on the site. Selecting a service highlights the part of the hall that service uses, so the model explains the product line.
+- It is the only 3D object on the service pages and the home page. Selecting a service highlights the part of the hall that service uses, so the model explains the product line. The System page has its own room, see below.
 - On the desktop home page one shared model (`FabricJourney`) starts in the hero, travels down with the scroll, and lands in the services panel. Dropdowns then animate that same model. The stage is a native sticky element, so script never positions it during scrolling. It stays in the right column, and the facts live in the left column of the hero, so it never covers text or figures.
 - Phones and tablets get a separate model in the hero and in the panel, because a pinned model would cover the text on a small screen.
 - `focus` picks the highlighted service. `framing="focus"` moves the camera to it. `framing="full"` keeps the whole hall in frame, for page headers.
@@ -70,6 +70,19 @@ Each kind of content has its own face. A page uses at most three, and every face
 - Reduced motion: the build plays in about two seconds with parts appearing in place and nothing moving. No sway, parallax, moving traffic or lifted layers. Scrolling and selecting are the visitor's own actions, so the trip and camera moves remain, with the swing cut to 30%.
 - No WebGL: `FabricView` shows `src/assets/fabric-still.webp`.
 - Regenerate the still images if the model changes.
+
+## System page
+`src/three/ControlRoom.ts` draws a network operations room: a wall of six screens, a curved desk with five monitors and a tablet. Each screen is one tool Techne deploys and supports, with its explanation in `src/content/system.ts`.
+
+- The room is the whole page: full width, from the header to the bottom of the window on desktop, with no title band, list, closing band or footer around it. The footer is hidden on this page only, in `PageFooter` in `src/App.tsx`. The page has a hidden `h1` and a list of the screens as buttons that only shows while the keyboard is on it.
+- The label hides while a screen is chosen. The explanation panel stands directly to the right of the chosen screen on wide stages (1024px and up), top-aligned with it, and appears once the camera arrives. The camera frames the screen and the panel as one group, centered on the stage (`PANEL` in `src/content/system.ts`). Narrower stages put the panel under the room.
+- A label sits at the top left of the room, in capitals, large, in Montserrat Extra Bold (the same bundled face as the AS number title on the home page, so it adds no download), on no background, with a soft shadow for legibility: the page heading, "System", and one line saying what to do. After a screen is chosen the line says how to go back.
+- Choosing a screen, in the room or from that list, moves the camera in front of it (700ms, eased) and opens a panel with what it shows. Escape or the close button goes back to the whole room.
+- Once the camera arrives at a screen, everything but that screen blurs (9px, eased in over 450ms, instant with reduced motion). The room is drawn twice for this: whole, copied under a CSS blur, then only the screen, sharp, on a transparent background. Choosing another screen or going back unblurs first.
+- The room never animates by itself: no sway, loops or idle motion. It renders once, on hover and during the camera move. Reduced motion jumps straight to the screen.
+- Matte materials, soft shadows, no bloom or glow. The screens are illustrations, painted once in `src/three/systemScreens.ts`. They show no figures that could be read as live data, and every panel says so.
+- Panel copy states only what the site already says about a tool or service. Do not add metrics.
+- No WebGL: the stage is replaced by a visible list of the screens, which opens the same panel.
 
 ## Motion
 Motion explains order and arrival. It is not decoration.

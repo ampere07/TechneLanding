@@ -24,6 +24,7 @@ export const PANEL_IDS = {
   VIRTUAL_ROUTER: 'virtual-router',
   CONTENT: 'content',
   NETWORK_BUILDOUT: 'network-buildout',
+  SYSTEM: 'system',
   FAQ: 'faq',
   CLIENTS: 'clients',
   PARTNERS: 'partners',

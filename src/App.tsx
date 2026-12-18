@@ -10,6 +10,7 @@ import { Footer } from './components/Footer';
 import { Blog } from './components/Blog';
 import { BlogPost } from './components/BlogPost';
 import { NetworkBuildout } from './components/NetworkBuildout';
+import { SystemRoom } from './components/SystemRoom';
 import { About } from './components/About';
 import { Pricing } from './components/Pricing';
 import { IPTransit } from './components/IPTransit';
@@ -70,6 +71,8 @@ const PanelRenderer = () => {
       return <Blog />;
     case PANEL_IDS.NETWORK_BUILDOUT:
       return <NetworkBuildout />;
+    case PANEL_IDS.SYSTEM:
+      return <SystemRoom />;
     case PANEL_IDS.FAQ:
       return <FAQPage />;
     case PANEL_IDS.CLIENTS:
@@ -127,6 +130,12 @@ const MovedPage = () => {
   return <Navigate to={to} replace />;
 };
 
+/** Every page ends with the footer except System, which is the operations room alone. */
+const PageFooter = () => {
+  const { pathname } = useLocation();
+  return pathname.replace(/\/$/, '') === `/${PANEL_IDS.SYSTEM}` ? null : <Footer />;
+};
+
 const ScrollToTop = () => {
   const { pathname, hash } = useLocation();
 
@@ -162,7 +171,7 @@ function App() {
             <Route path="/:id" element={<PanelRenderer />} />
           </Routes>
         </main>
-        <Footer />
+        <PageFooter />
       </div>
     </Router>
     </MotionConfig>

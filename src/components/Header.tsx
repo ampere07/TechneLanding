@@ -88,7 +88,7 @@ export const Header: React.FC = () => {
               <span className="font-display text-[1.25rem] font-bold tracking-tight text-ink">Techne</span>
             </Link>
 
-            <nav className="hidden lg:flex items-center gap-8" aria-label="Primary">
+            <nav className="hidden xl:flex items-center gap-8" aria-label="Primary">
               <div onMouseEnter={openServices} onMouseLeave={closeServicesSoon}>
                 <button
                   type="button"
@@ -140,11 +140,12 @@ export const Header: React.FC = () => {
               <NavLink to={`/${PANEL_IDS.PRICING}`} className={navLinkClass}>Request a quote</NavLink>
               <NavLink to={`/${PANEL_IDS.BLOG}`} className={navLinkClass}>Engagement</NavLink>
               <NavLink to={`/${PANEL_IDS.NETWORK_BUILDOUT}`} className={navLinkClass}>Network Buildout</NavLink>
+              <NavLink to={`/${PANEL_IDS.SYSTEM}`} className={navLinkClass}>System</NavLink>
               <NavLink to={`/${PANEL_IDS.ABOUT}`} className={navLinkClass}>About</NavLink>
               <NavLink to={`/${PANEL_IDS.FAQ}`} className={navLinkClass}>FAQ</NavLink>
             </nav>
 
-            <div className="hidden lg:flex items-center gap-3">
+            <div className="hidden xl:flex items-center gap-3">
               <ThemeToggle />
               <Link to={`/${PANEL_IDS.CONTACT}`} className="btn-primary !rounded-full !px-6" onClick={closeAll}>
                 Contact us
@@ -153,7 +154,7 @@ export const Header: React.FC = () => {
 
             <button
               type="button"
-              className="lg:hidden p-2 -mr-2 text-ink cursor-pointer"
+              className="xl:hidden p-2 -mr-2 text-ink cursor-pointer"
               aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={mobileOpen}
               onClick={() => setMobileOpen((open) => !open)}
@@ -164,7 +165,7 @@ export const Header: React.FC = () => {
 
           {/* Mobile menu */}
           {mobileOpen && (
-            <div className={`lg:hidden absolute left-0 right-0 top-full bg-paper border-rule max-h-[calc(100vh-88px)] overflow-y-auto ${floating ? 'mt-2 rounded-[28px] border shadow-[0_10px_30px_-12px_rgb(11_37_54_/_0.35)]' : 'border-b'}`}>
+            <div className={`xl:hidden absolute left-0 right-0 top-full bg-paper border-rule max-h-[calc(100vh-88px)] overflow-y-auto ${floating ? 'mt-2 rounded-[28px] border shadow-[0_10px_30px_-12px_rgb(11_37_54_/_0.35)]' : 'border-b'}`}>
               <div className="wrap py-4">
                 {SERVICE_GROUPS.map((group) => (
                   <div key={group} className="py-3 border-b border-rule">
@@ -179,6 +180,7 @@ export const Header: React.FC = () => {
                 <Link to={`/${PANEL_IDS.PRICING}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Request a quote</Link>
                 <Link to={`/${PANEL_IDS.BLOG}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Engagement</Link>
                 <Link to={`/${PANEL_IDS.NETWORK_BUILDOUT}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Network Buildout</Link>
+                <Link to={`/${PANEL_IDS.SYSTEM}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">System</Link>
                 <Link to={`/${PANEL_IDS.ABOUT}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">About</Link>
                 <Link to={`/${PANEL_IDS.FAQ}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">FAQ</Link>
                 <div className="pt-4 flex flex-col gap-3">
