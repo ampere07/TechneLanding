@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { PANEL, type SystemScreen } from '../content/system';
-import { paintScreen } from './systemScreens';
+import { getTheme, subscribeTheme } from '../theme';
+import { createScreen, type LiveScreen } from './systemScreens';
 
 /**
  * ControlRoom draws a network operations room: a video wall of six screens, a curved desk with five monitors and a
@@ -23,7 +24,21 @@ const ROOM = { halfWidth: 4.6, front: 12, height: 3.6 };
 
 const BEZEL = '#0b0c0d';
 const HOVER = new THREE.MeshBasicMaterial({ color: '#63b4b5' });
-const MOVE_MS = 700;
+/** The zoom to a screen and back out. With reduced motion it is shorter but still plays: the visitor asked for it. */
+const MOVE_MS = 900;
+const REDUCED_MOVE_MS = 450;
+/**
+ * How often the data on the screens moves on: faster for the one screen in view, slower across the whole room where
+ * every screen has to be drawn again. With reduced motion it moves in steps of two seconds.
+ */
+const DATA_MS = 80;
+const OVERVIEW_DATA_MS = 125;
+const REDUCED_DATA_MS = 500;
+/** If frames take longer than this on average the device is struggling: the room drops to a lower quality for good. */
+const SLOW_FRAME_MS = 40;
+/** The walk in through the door when the page opens. Reduced motion gets a short one with no bobbing. */
+const INTRO_MS = 4200;
+const REDUCED_INTRO_MS = 1400;
 /** How blurred the room gets, in CSS pixels, once a screen is chosen. The copy is drawn this much larger so the blur has pixels to read at the edges. */
 const BLUR = 9;
 const BLUR_MARGIN = 24;
@@ -34,8 +49,10 @@ const polar = (r: number, theta: number) => new THREE.Vector3(r * Math.sin(theta
 interface Pose {
   pos: THREE.Vector3;
   look: THREE.Vector3;
-  /** How far the picture is shifted left, as a share of the width, to leave room for the explanation panel. */
+  /** How far the picture is shifted left, as a share of the width, to leave room for a panel beside the screen. */
   shift: number;
+  /** How far it is shifted up, as a share of the height, to leave room for a panel below the screen. */
+  shiftY: number;
 }
 
 /** Where a chosen screen sits on the stage, in CSS pixels from the stage's top left. */
@@ -49,9 +66,13 @@ export interface FocusRect {
 export interface ControlRoomOptions {
   screens: SystemScreen[];
   onSelect: (id: string | null) => void;
-  /** Called with the chosen screen's place once the camera has arrived, and with null when it leaves or when the panel goes below the room. */
+  /** Called with the chosen screen's place once the camera has arrived, and with null while the camera is moving. */
   onFocus: (rect: FocusRect | null) => void;
   onReady: () => void;
+  /** Called once the camera has first come to rest, after the walk in or after the first screen is chosen. */
+  onArrived: () => void;
+  /** How tall the explanation panel is, in CSS pixels, or 0 if it is not on the page. Used to center the screen and the panel together. */
+  panelHeight: () => number;
 }
 
 const canvasTexture = (source: HTMLCanvasElement, repeat?: [number, number]) => {
@@ -140,10 +161,32 @@ export class ControlRoom {
   private blurred = false;
   private readonly look = new THREE.Vector3();
   private shift = 0;
+  private shiftY = 0;
   private selected: string | null = null;
   private hovered: string | null = null;
   private frameRequest = 0;
-  private move: { start: number; ms: number; from: Pose; to: Pose } | null = null;
+  private move: { start: number; ms: number; from: Pose; to: Pose; walk?: boolean } | null = null;
+  private dark = getTheme() === 'dark';
+  private readonly unsubscribeTheme: () => void;
+  private lampMaterial!: THREE.MeshBasicMaterial;
+  private hemisphere!: THREE.HemisphereLight;
+  private sun!: THREE.DirectionalLight;
+  /** The light the screens throw on the room. Off in daylight, and the only light left once the ceiling lights go out. */
+  private spill!: THREE.PointLight;
+  private wallGlow!: THREE.PointLight;
+  /** Each screen's moving picture and the texture it is uploaded to. */
+  private readonly live: { id: string; screen: LiveScreen; texture: THREE.CanvasTexture }[] = [];
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  /** Something besides the data changed (a hover, a resize), so the next frame has to be drawn. */
+  private dirty = false;
+  /** The blurred copy of the room is out of date and has to be drawn again. */
+  private blurStale = false;
+  private lastData = 0;
+  private lastFrame = 0;
+  private frames = 0;
+  /** The average time between frames, in milliseconds. */
+  private frameMs = 16;
+  private slow = false;
 
   private readonly host: HTMLElement;
   private readonly options: ControlRoomOptions;
@@ -153,9 +196,13 @@ export class ControlRoom {
     this.options = options;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Past 1.5 the extra sharpness is hard to see and the cost, with antialiasing, is not.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Nothing that casts a shadow ever moves, so the shadows are drawn once and not on every frame.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     Object.assign(this.blurLayer.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none' });
@@ -179,8 +226,41 @@ export class ControlRoom {
     canvas.addEventListener('pointerleave', this.onLeave);
     canvas.addEventListener('click', this.onClick);
 
+    this.unsubscribeTheme = subscribeTheme(() => this.setDark(getTheme() === 'dark'));
+    this.setDark(this.dark, true);
+
     this.resize();
+    // The room opens with a walk in through the door and up to the desk.
+    const reduced = this.reducedMotion.matches;
+    this.move = { start: performance.now(), ms: reduced ? REDUCED_INTRO_MS : INTRO_MS, from: this.introPose(), to: this.homePose(), walk: !reduced };
+    this.apply(this.move.from);
+    this.render();
+    this.frameRequest = requestAnimationFrame(this.tick);
     options.onReady();
+  }
+
+  /**
+   * Light or dark, to match the site. In the dark the ceiling lights go out and the sun and sky are gone, so the
+   * screens are the only light in the room, and the screens switch to their dark pictures.
+   */
+  private setDark(dark: boolean, first = false) {
+    if (dark === this.dark && !first) return;
+    this.dark = dark;
+    this.lampMaterial.color.set(dark ? '#222528' : '#fbfcfd');
+    this.hemisphere.intensity = dark ? 0.03 : 0.7;
+    this.sun.intensity = dark ? 0 : 1.5;
+    this.scene.environmentIntensity = dark ? 0.02 : 0.35;
+    (this.scene.background as THREE.Color).set(dark ? '#050607' : '#2a2d30');
+    this.spill.intensity = dark ? 6 : 3;
+    this.wallGlow.intensity = dark ? 7 : 0;
+    const now = performance.now() / 1000;
+    for (const { screen, texture } of this.live) {
+      screen.setDark(dark);
+      screen.update(now);
+      texture.needsUpdate = true;
+    }
+    this.blurStale = true;
+    this.dirty = true;
   }
 
   // ---------------------------------------------------------------- the room
@@ -218,7 +298,7 @@ export class ControlRoom {
     this.box(0.1, ROOM.height, depth, wallMaterial(depth), [ROOM.halfWidth + 0.05, ROOM.height / 2, midZ], false);
 
     // Recessed ceiling lights.
-    const lamp = new THREE.MeshBasicMaterial({ color: '#fbfcfd' });
+    const lamp = (this.lampMaterial = new THREE.MeshBasicMaterial({ color: '#fbfcfd' }));
     for (const x of [-2.6, 2.6]) {
       for (const z of [-3, 0, 3]) {
         const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.6), lamp);
@@ -228,8 +308,9 @@ export class ControlRoom {
       }
     }
 
-    this.scene.add(new THREE.HemisphereLight('#e6edf2', '#2b2e32', 0.7));
-    const sun = new THREE.DirectionalLight('#ffffff', 1.5);
+    this.hemisphere = new THREE.HemisphereLight('#e6edf2', '#2b2e32', 0.7);
+    this.scene.add(this.hemisphere);
+    const sun = (this.sun = new THREE.DirectionalLight('#ffffff', 1.5));
     sun.position.set(2.5, 3.2, 4);
     sun.target.position.set(0, 0.8, 0);
     sun.castShadow = true;
@@ -242,9 +323,26 @@ export class ControlRoom {
     sun.shadow.normalBias = 0.02;
     this.scene.add(sun, sun.target);
     // The screens throw a little cool light on the desk.
-    const spill = new THREE.PointLight('#8fc3e6', 3, 4.5);
-    spill.position.set(0, 1.3, 1.6);
-    this.scene.add(spill);
+    this.spill = new THREE.PointLight('#8fc3e6', 3, 4.5);
+    this.spill.position.set(0, 1.3, 1.6);
+    this.wallGlow = new THREE.PointLight('#9ccfe6', 0, 0);
+    this.wallGlow.position.set(0, 1.5, WALL_Z + 1.7);
+    this.scene.add(this.spill, this.wallGlow);
+
+    // The front wall, with the door the visitor walks in through, standing open against its right side.
+    const doorW = 1.1;
+    const doorH = 2.1;
+    const wallZ = ROOM.front + 0.06;
+    const side = (length: number, x: number) => this.box(length, ROOM.height, 0.12, wallMaterial(length), [x, ROOM.height / 2, wallZ], false);
+    const sideLength = ROOM.halfWidth - doorW / 2;
+    side(sideLength, -(doorW / 2 + sideLength / 2));
+    side(sideLength, doorW / 2 + sideLength / 2);
+    this.box(doorW, ROOM.height - doorH, 0.12, wallMaterial(doorW), [0, doorH + (ROOM.height - doorH) / 2, wallZ], false);
+    const frame = new THREE.MeshStandardMaterial({ color: '#2d3135', roughness: 0.6 });
+    this.box(0.06, doorH, 0.14, frame, [-doorW / 2, doorH / 2, wallZ], false);
+    this.box(0.06, doorH, 0.14, frame, [doorW / 2, doorH / 2, wallZ], false);
+    this.box(doorW + 0.12, 0.06, 0.14, frame, [0, doorH + 0.03, wallZ], false);
+    this.box(0.04, doorH - 0.05, 0.95, new THREE.MeshStandardMaterial({ color: '#7d6347', roughness: 0.55 }), [doorW / 2 - 0.05, (doorH - 0.05) / 2, ROOM.front - 0.5], false);
   }
 
   /** A flat slice of the desk's ring, from radius `inner` to `outer`, standing from `y` up by `depth`. */
@@ -307,10 +405,11 @@ export class ControlRoom {
     const body = new THREE.Mesh(new THREE.BoxGeometry(w + margin * 2, h + margin * 2, depth), bezel);
     body.position.z = -depth / 2;
     body.castShadow = true;
-    const picture = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ map: canvasTexture(paintScreen(spec.kind, spec.group === 'tablet', scale)), toneMapped: false }),
-    );
+    const screen = createScreen(spec.kind, spec.group === 'tablet', scale, this.dark);
+    screen.update(performance.now() / 1000);
+    const texture = canvasTexture(screen.canvas);
+    this.live.push({ id: spec.id, screen, texture });
+    const picture = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
     picture.position.z = 0.002;
     // A teal frame over the bezel, a little wider than it, shown while the pointer is over the screen.
     // The picture sits in front of it, so only the frame shows. It is not part of what can be clicked.
@@ -388,7 +487,14 @@ export class ControlRoom {
     // A narrow stage needs the camera further back to keep the whole wall and both ends of the desk in view.
     const halfH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect;
     const z = Math.max(4.6, WALL_Z + 3.4 / halfH, 1 + 2.4 / halfH);
-    return { pos: new THREE.Vector3(0, 1.75, z), look: new THREE.Vector3(0, 1.45, -3), shift: 0 };
+    return { pos: new THREE.Vector3(0, 1.75, z), look: new THREE.Vector3(0, 1.45, -3), shift: 0, shiftY: 0 };
+  }
+
+  /** Just inside the door, where the walk starts. A narrow stage starts further back, so the doorway still fits in the picture. */
+  private introPose(): Pose {
+    const halfH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect;
+    const z = ROOM.front + Math.max(0.9, 0.8 / halfH);
+    return { pos: new THREE.Vector3(0, 1.68, z), look: new THREE.Vector3(0, 1.45, -3), shift: 0, shiftY: 0 };
   }
 
   private screenPose(id: string): Pose {
@@ -396,20 +502,37 @@ export class ControlRoom {
     const { w, h } = group.userData as { w: number; h: number };
     const center = group.getWorldPosition(new THREE.Vector3());
     const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(group.getWorldQuaternion(new THREE.Quaternion()));
-    // On a wide stage the explanation stands to the right of the screen. The screen, the gap and the panel are
-    // framed as one group, centered on the stage, so the screen is shifted left by half of what the panel takes.
-    const stageWidth = this.host.clientWidth;
-    const reserve = window.matchMedia('(min-width: 1024px)').matches ? PANEL.width + PANEL.gap : 0;
-    const shift = reserve / (2 * stageWidth);
-    const fill = reserve ? Math.min(0.5, (stageWidth - 32 - reserve) / stageWidth) : 0.84;
+    const { clientWidth: stageWidth, clientHeight: stageHeight } = this.host;
     const halfV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
     const halfH = halfV * this.camera.aspect;
-    const distance = Math.max(h / (2 * halfV * 0.72), w / (2 * halfH * fill));
-    return { pos: center.clone().addScaledVector(normal, distance), look: center, shift };
+    const pose = (distance: number, shift: number, shiftY: number): Pose => ({
+      pos: center.clone().addScaledVector(normal, distance),
+      look: center,
+      shift,
+      shiftY,
+    });
+    if (window.matchMedia('(min-width: 1024px)').matches) {
+      // On a wide stage the explanation stands to the right of the screen. The screen, the gap and the panel are
+      // framed as one group, centered on the stage, so the screen is shifted left by half of what the panel takes.
+      const reserve = PANEL.width + PANEL.gap;
+      const fill = Math.min(0.5, (stageWidth - 32 - reserve) / stageWidth);
+      return pose(Math.max(h / (2 * halfV * 0.72), w / (2 * halfH * fill)), reserve / (2 * stageWidth), 0);
+    }
+    // On a narrow stage the explanation stands below the screen. The screen, a gap and the panel are framed as one
+    // group, centered on the stage. The screen is as wide as the stage allows, but leaves the panel its room.
+    const edge = 16;
+    const panel = this.options.panelHeight();
+    const gap = panel ? 16 : 0;
+    const room = stageHeight - 2 * edge - gap - panel;
+    const tallest = panel ? Math.min(Math.max(room, 0.2 * stageHeight), 0.4 * stageHeight) : 0.34 * stageHeight;
+    const distance = Math.max((h * stageHeight) / (2 * halfV * tallest), w / (2 * halfH * 0.92));
+    const shown = (h / (2 * halfV * distance)) * stageHeight;
+    const top = panel ? Math.max(edge, (stageHeight - shown - gap - panel) / 2) : edge;
+    return pose(distance, 0, 0.5 - (top + shown / 2) / stageHeight);
   }
 
   private currentPose(): Pose {
-    return { pos: this.camera.position.clone(), look: this.look.clone(), shift: this.shift };
+    return { pos: this.camera.position.clone(), look: this.look.clone(), shift: this.shift, shiftY: this.shiftY };
   }
 
   private apply(pose: Pose) {
@@ -417,18 +540,18 @@ export class ControlRoom {
     this.look.copy(pose.look);
     this.camera.lookAt(this.look);
     this.shift = pose.shift;
-    if (pose.shift) {
+    this.shiftY = pose.shiftY;
+    if (pose.shift || pose.shiftY) {
       const { clientWidth: w, clientHeight: h } = this.host;
-      this.camera.setViewOffset(w, h, pose.shift * w, 0, w, h);
+      this.camera.setViewOffset(w, h, pose.shift * w, pose.shiftY * h, w, h);
     } else {
       this.camera.clearViewOffset();
     }
   }
 
-  /** Tells the page where the chosen screen sits on the stage, so its explanation can stand beside it. */
+  /** Tells the page where the chosen screen sits on the stage, so its explanation can stand beside or below it. */
   private emitFocus() {
-    // A shift of zero means the panel goes below the room, so there is nothing to place.
-    if (!this.selected || this.shift === 0) return this.options.onFocus(null);
+    if (!this.selected) return this.options.onFocus(null);
     const group = this.byId.get(this.selected)!;
     const { w, h } = group.userData as { w: number; h: number };
     const { clientWidth: width, clientHeight: height } = this.host;
@@ -454,33 +577,29 @@ export class ControlRoom {
     this.selected = id;
     this.halos.forEach((halo, key) => (halo.visible = key === this.hovered && key !== id));
     const to = id ? this.screenPose(id) : this.homePose();
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.apply(to);
-      this.setBlurred(true);
-      this.emitFocus();
-      this.render();
-      return;
-    }
-    this.move = { start: performance.now(), ms: MOVE_MS, from: this.currentPose(), to };
-    this.request();
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.move = { start: performance.now(), ms: reduced ? REDUCED_MOVE_MS : MOVE_MS, from: this.currentPose(), to };
   }
 
   // --------------------------------------------------------------- rendering
 
   /**
-   * Draws the room. While a screen is chosen it draws twice: the whole room, copied under the blur, and then only that
-   * screen on a transparent background, so the screen stays sharp on top of a blurred room.
+   * Draws the room. While a screen is chosen the room behind it is a blurred copy, drawn once, and each frame only draws
+   * that screen on a transparent background, so it stays sharp on top and the rest of the room is not drawn again.
    */
   private render() {
-    this.renderer.render(this.scene, this.camera);
-    if (!this.blurred || !this.selected) return;
+    if (!this.blurred || !this.selected) return this.renderer.render(this.scene, this.camera);
 
-    const source = this.renderer.domElement;
-    const layer = this.blurLayer;
-    const g = layer.getContext('2d')!;
-    // Stretched first to fill the margin, then the exact picture on top of it.
-    g.drawImage(source, 0, 0, layer.width, layer.height);
-    g.drawImage(source, (layer.width - source.width) / 2, (layer.height - source.height) / 2);
+    if (this.blurStale) {
+      this.blurStale = false;
+      this.renderer.render(this.scene, this.camera);
+      const source = this.renderer.domElement;
+      const layer = this.blurLayer;
+      const g = layer.getContext('2d')!;
+      // Stretched first to fill the margin, then the exact picture on top of it.
+      g.drawImage(source, 0, 0, layer.width, layer.height);
+      g.drawImage(source, (layer.width - source.width) / 2, (layer.height - source.height) / 2);
+    }
 
     const keep = this.byId.get(this.selected);
     const hidden = this.scene.children.filter((child) => child !== keep && (child instanceof THREE.Mesh || child instanceof THREE.Group));
@@ -495,6 +614,7 @@ export class ControlRoom {
   /** Blurs everything but the chosen screen. The blur grows from nothing once the camera has arrived. */
   private setBlurred(on: boolean) {
     this.blurred = on && this.selected !== null;
+    this.blurStale = true;
     const style = this.blurLayer.style;
     style.transition = 'none';
     style.filter = 'none';
@@ -509,35 +629,82 @@ export class ControlRoom {
     });
   }
 
-  private request() {
-    if (!this.frameRequest) this.frameRequest = requestAnimationFrame(this.tick);
+  /** Moves the data on every screen that can be seen. Returns whether any picture changed. */
+  private updateScreens(now: number) {
+    const t = this.reducedMotion.matches ? Math.floor(now / 2000) * 2 : now / 1000;
+    let painted = false;
+    for (const { id, screen, texture } of this.live) {
+      // Behind the blur nobody can see the others.
+      if (this.blurred && id !== this.selected) continue;
+      if (screen.update(t)) {
+        texture.needsUpdate = true;
+        painted = true;
+      }
+    }
+    return painted;
   }
 
+  private dataInterval() {
+    if (this.reducedMotion.matches) return REDUCED_DATA_MS;
+    return (this.blurred ? DATA_MS : OVERVIEW_DATA_MS) * (this.slow ? 3 : 1);
+  }
+
+  /** Watches how long frames take. A device that cannot keep up gets a lower pixel density and slower data, for good. */
+  private watchSpeed(now: number) {
+    // A frame counts for at most 100ms, so one pause (a hidden tab, a first upload) is not taken for a slow device.
+    this.frameMs += (Math.min(now - this.lastFrame, 100) - this.frameMs) * 0.1;
+    this.lastFrame = now;
+    if (this.slow || ++this.frames < 45 || this.frameMs < SLOW_FRAME_MS) return;
+    this.slow = true;
+    this.renderer.setPixelRatio(1);
+    this.resize();
+  }
+
+  /** Runs for as long as the room exists, but only draws when something changed: the camera moved, or the data moved on. */
   private readonly tick = (now: number) => {
-    this.frameRequest = 0;
+    this.frameRequest = requestAnimationFrame(this.tick);
+    this.watchSpeed(now);
+    let draw = this.dirty;
+    this.dirty = false;
     if (this.move) {
       const { start, ms, from, to } = this.move;
-      const k = Math.min(1, (now - start) / ms);
-      const e = k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
+      const k = Math.min(1, Math.max(0, (now - start) / ms));
+      const walk = this.move.walk;
+      const e = walk ? 0.5 - 0.5 * Math.cos(Math.PI * k) : k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
+      const pos = from.pos.clone().lerp(to.pos, e);
+      if (walk) {
+        // Footsteps: the head dips and sways a little with each step, and the walk settles before the end.
+        const steps = Math.sin(Math.PI * k) * Math.sin(k * Math.PI * 2 * 10);
+        pos.y += 0.03 * steps;
+        pos.x += 0.015 * Math.sin(k * Math.PI * 10) * Math.sin(Math.PI * k);
+      }
       this.apply({
-        pos: from.pos.clone().lerp(to.pos, e),
+        pos,
         look: from.look.clone().lerp(to.look, e),
         shift: from.shift + (to.shift - from.shift) * e,
+        shiftY: from.shiftY + (to.shiftY - from.shiftY) * e,
       });
       if (k === 1) {
         this.move = null;
         this.setBlurred(true);
         this.emitFocus();
+        this.options.onArrived();
       }
+      draw = true;
     }
-    this.render();
-    if (this.move) this.request();
+    // The data stands still while the camera zooms, so the zoom gets the whole frame. It keeps moving during the walk in.
+    if ((!this.move || this.move.walk) && now - this.lastData >= this.dataInterval()) {
+      this.lastData = now;
+      if (this.updateScreens(now)) draw = true;
+    }
+    if (draw) this.render();
   };
 
   private resize() {
     const { clientWidth: w, clientHeight: h } = this.host;
     if (!w || !h) return;
     this.renderer.setSize(w, h);
+    this.blurStale = true;
     const edge = Math.round(BLUR_MARGIN * this.renderer.getPixelRatio());
     this.blurLayer.width = this.renderer.domElement.width + edge * 2;
     this.blurLayer.height = this.renderer.domElement.height + edge * 2;
@@ -550,12 +717,14 @@ export class ControlRoom {
     this.camera.aspect = w / h;
     this.camera.fov = w / h < 1.5 ? 62 : 50;
     this.camera.updateProjectionMatrix();
-    // A resize cancels any camera move in progress, since the right framing depends on the new shape.
-    const interrupted = this.move !== null;
-    this.move = null;
-    this.apply(this.selected ? this.screenPose(this.selected) : this.homePose());
-    if (interrupted) this.setBlurred(true);
-    this.emitFocus();
+    const target = this.selected ? this.screenPose(this.selected) : this.homePose();
+    if (this.move) {
+      // A zoom in progress carries on, aimed at the framing that fits the new shape.
+      this.move.to = target;
+    } else {
+      this.apply(target);
+      this.emitFocus();
+    }
     this.render();
   }
 
@@ -577,14 +746,14 @@ export class ControlRoom {
     this.hovered = id;
     this.halos.forEach((halo, key) => (halo.visible = key === id && key !== this.selected));
     this.renderer.domElement.style.cursor = id && id !== this.selected ? 'pointer' : 'default';
-    if (!this.move) this.request();
+    this.dirty = true;
   };
 
   private readonly onLeave = () => {
     if (this.hovered === null) return;
     this.hovered = null;
     this.halos.forEach((halo) => (halo.visible = false));
-    if (!this.move) this.request();
+    this.dirty = true;
   };
 
   private readonly onClick = (event: MouseEvent) => {
@@ -595,6 +764,7 @@ export class ControlRoom {
 
   dispose() {
     cancelAnimationFrame(this.frameRequest);
+    this.unsubscribeTheme();
     this.resizeObserver.disconnect();
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointermove', this.onMove);
@@ -614,3 +784,6 @@ export class ControlRoom {
     this.blurLayer.remove();
   }
 }
+
+// A running scene cannot be swapped for new code, so while developing, saving this file reloads the page.
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload());

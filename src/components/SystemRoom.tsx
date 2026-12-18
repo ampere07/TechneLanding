@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { PANEL_IDS } from '../constants';
@@ -7,12 +7,19 @@ import type { FocusRect } from '../three/ControlRoom';
 
 const SystemRoomCanvas = lazy(() => import('./SystemRoomCanvas'));
 
+/** Beside the screen on a wide stage, below it on a narrow one (the breakpoint is the one the camera uses). */
+const panelPlace = ({ top, right, bottom }: FocusRect) =>
+  ({ '--panel-left': `${right + PANEL.gap}px`, '--panel-top': `${Math.max(16, top)}px`, '--below-top': `${bottom + 16}px` }) as React.CSSProperties;
+
 /** The operations room, full width. Choosing a screen, in the room or from the hidden list, zooms to it and explains it. */
 export const SystemRoom: React.FC = () => {
   const [selected, setSelected] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  /** Where the chosen screen sits on the stage. The explanation stands right beside it. */
+  /** True once the walk in has finished, which is when the label appears. */
+  const [arrived, setArrived] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  /** Where the chosen screen sits on the stage. The explanation stands right beside it, or below it on a narrow stage. */
   const [focus, setFocus] = useState<FocusRect | null>(null);
   const screen = SYSTEM_SCREENS.find((item) => item.id === selected);
   const more = screen?.more ?? { label: 'System integration', page: 'SYSTEM_INTEGRATION' as const };
@@ -41,21 +48,29 @@ export const SystemRoom: React.FC = () => {
 
   return (
     <>
-      <div className={`relative ${failed ? '' : 'bg-[#2a2d30] min-h-[calc(100svh-4rem)] md:min-h-[calc(100svh-6.25rem)] lg:min-h-0'}`}>
+      <div className={`relative ${failed ? '' : 'bg-[#2a2d30]'}`}>
         {!failed && (
           <div className="relative">
             <div
-              className={`relative overflow-hidden bg-[#2a2d30] h-[60svh] min-h-[360px] lg:h-[calc(100svh-6.75rem)] transition-opacity duration-500 ${ready ? 'opacity-100' : 'opacity-0'}`}
+              className={`relative overflow-hidden bg-[#2a2d30] h-[calc(100svh-4rem)] md:h-[calc(100svh-6.25rem)] lg:h-[calc(100svh-6.75rem)] min-h-[360px] transition-opacity duration-500 ${ready ? 'opacity-100' : 'opacity-0'}`}
               role="img"
               aria-label="A network operations room with a wall of six screens above a curved desk with five monitors and a tablet"
             >
               <Suspense fallback={null}>
-                <SystemRoomCanvas selected={selected} onSelect={setSelected} onFocus={setFocus} onReady={() => setReady(true)} onFailed={() => setFailed(true)} />
+                <SystemRoomCanvas
+                  selected={selected}
+                  onSelect={setSelected}
+                  onFocus={setFocus}
+                  onReady={() => setReady(true)}
+                  onArrived={() => setArrived(true)}
+                  panelHeight={() => panelRef.current?.offsetHeight ?? 0}
+                  onFailed={() => setFailed(true)}
+                />
               </Suspense>
             </div>
             {/* Outside the image above, so the heading stays a heading. */}
             <div
-              className={`pointer-events-none absolute left-6 top-6 md:left-8 md:top-8 z-10 max-w-[28rem] text-white [text-shadow:0_0_2px_rgb(0_0_0/0.55),0_1px_14px_rgb(0_0_0/0.6)] transition-opacity duration-500 ${ready && !screen ? 'opacity-100' : 'opacity-0'}`}
+              className={`pointer-events-none absolute inset-x-0 top-6 md:top-8 z-10 mx-auto w-fit max-w-[min(28rem,calc(100%-3rem))] text-center text-white [text-shadow:0_0_2px_rgb(0_0_0/0.55),0_1px_14px_rgb(0_0_0/0.6)] transition-opacity duration-500 ${arrived && !screen ? 'opacity-100' : 'opacity-0'}`}
             >
               <h1 className="font-['Montserrat',sans-serif] text-[3.25rem] md:text-[5.5rem] font-extrabold uppercase leading-none">System</h1>
               <p className="mt-4 text-[1.0625rem] md:text-[1.25rem] leading-snug text-white/90">Click a monitor to view its explanation</p>
@@ -80,17 +95,14 @@ export const SystemRoom: React.FC = () => {
         <div aria-live="polite">
           {screen && (
             <aside
-              // On a wide stage it stands right of the screen, once the camera is there. Below that it sits under the room.
-              style={
-                focus
-                  ? ({ '--panel-left': `${focus.right + PANEL.gap}px`, '--panel-top': `${Math.max(16, focus.top)}px` } as React.CSSProperties)
-                  : undefined
-              }
-              className={`border border-rule bg-paper p-6 rounded-[4px] ${
+              ref={panelRef}
+              // Once the camera is there it stands right of the screen on a wide stage, and below it on a narrow one.
+              style={focus ? panelPlace(focus) : undefined}
+              className={`border border-rule bg-paper p-5 md:p-6 rounded-[4px] ${
                 failed
                   ? 'wrap mb-10'
-                  : `mx-5 my-4 md:mx-8 lg:absolute lg:left-[var(--panel-left)] lg:top-[var(--panel-top)] lg:m-0 lg:w-[22rem] lg:max-h-[calc(100%_-_var(--panel-top)_-_1rem)] lg:overflow-y-auto lg:transition-opacity lg:duration-300 ${
-                      focus ? 'lg:opacity-100' : 'lg:pointer-events-none lg:opacity-0'
+                  : `absolute z-20 inset-x-4 md:inset-x-8 mx-auto max-w-[36rem] top-[var(--below-top,0px)] max-h-[calc(100%_-_var(--below-top,0px)_-_1rem)] overflow-y-auto transition-opacity duration-300 lg:inset-x-auto lg:mx-0 lg:left-[var(--panel-left,0px)] lg:top-[var(--panel-top,0px)] lg:w-[22rem] lg:max-h-[calc(100%_-_var(--panel-top,0px)_-_1rem)] ${
+                      focus ? 'opacity-100' : 'pointer-events-none opacity-0'
                     }`
               }`}
             >
