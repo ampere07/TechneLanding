@@ -120,7 +120,7 @@ export const PARTNERS: Partner[] = [
     about: [
       "ARIA is a product of ACE LNK, a Pasig-based seller of network and technology products. Its DWDM technology sends many wavelengths of light over the same fiber, which is how a single fiber pair carries a very large amount of capacity.",
       "Techne uses ARIA DWDM for its 500 Gbps transport network at VITRO Makati 2, engineered with diverse fiber routes for higher capacity, stronger path redundancy and improved network resiliency, so the failure of a single fiber route has less impact on the network.",
-      "ARIA is one of the partners Techne works with. You can see the deployment, with photos from the racks, under Network Buildout.",
+      "ARIA is one of the partners Techne works with. You can see the deployment, with photos from the racks, under Network Builds.",
     ],
     highlights: [
       "A product of ACE LNK",

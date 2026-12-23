@@ -49,12 +49,12 @@ const PAGES: Record<string, PageMeta> = {
     description: `Contact Techne about IP transit, colocation, Metro-E and network consulting. Call ${CONTACT.phoneDisplay} or email ${CONTACT.email}.`,
   },
   [PANEL_IDS.NETWORK_BUILDOUT]: {
-    title: 'Network Buildout | Completed ISP Deployments | Techne',
+    title: 'Network Builds | Completed ISP Deployments | Techne',
     description: 'Completed network deployments by Techne for ISPs across the Philippines: core and distribution networks, monitoring, data center presence and DWDM transport.',
   },
   [PANEL_IDS.SYSTEM]: {
-    title: 'System | Network Operations Tools | Techne',
-    description: 'A model of a network operations room showing the monitoring, flow, logging, DNS and alerting tools Techne deploys and supports for ISPs and enterprises.',
+    title: 'NOC Builds | Network Operations Centers | Techne',
+    description: 'A model of a network operations room showing the monitoring, traffic flow, configuration backup, DNS, virtualization and alerting tools Techne deploys and supports for ISPs and enterprises.',
   },
   [PANEL_IDS.FAQ]: {
     title: 'FAQ | Techne',

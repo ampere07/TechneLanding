@@ -1,7 +1,32 @@
 import type { PANEL_IDS } from '../constants';
 
-/** The explanation panel that stands beside a chosen screen, and the gap between them, in CSS pixels. The panel is 22rem wide. */
-export const PANEL = { width: 352, gap: 24 };
+/** The explanation panel that stands beside a chosen screen, and the gap between them, in CSS pixels. The panel is 25rem wide. */
+export const PANEL = { width: 400, gap: 24 };
+
+/** The words over the room, and the list and closing line under it. */
+export const COMMAND_CENTER = {
+  eyebrow: 'Where every heartbeat of the network matters',
+  title: 'Command Center',
+  intro: 'End-to-end Network Operations Centers designed, built, and managed for ISPs. Tap any screen to explore live monitoring in action.',
+  tags: ['Video wall', 'Monitoring', 'Network maps', '24/7 alerts'],
+  watchTitle: 'Systems on watch',
+  /** Each row is a button that zooms the room to `screen`, one of the ids in `SYSTEM_SCREENS`. */
+  watch: [
+    { name: 'Network maps', note: 'Live topology', screen: 'map' },
+    { name: 'LibreNMS', note: 'Device & port polling', screen: 'devices' },
+    { name: 'Cacti', note: 'Traffic graphs', screen: 'traffic' },
+    { name: 'SmokePing', note: 'Latency & loss', screen: 'latency' },
+    { name: 'Akvorado', note: 'Flow analytics', screen: 'flow' },
+    { name: 'Oxidized', note: 'Config backup', screen: 'config' },
+    { name: 'PDNS', note: 'Protective DNS', screen: 'dns' },
+    { name: 'PPPoE', note: 'Subscriber sessions', screen: 'pppoe' },
+    { name: 'Alerting', note: '24/7 escalation', screen: 'alerts' },
+  ],
+  closing: 'Deployed, tuned and managed by Techne engineers',
+};
+
+/** The dark twin of a light screenshot: `map-1.webp` has `map-1-dark.webp`. */
+export const darkShot = (src: string) => src.replace(/\.webp$/, '-dark.webp');
 
 /** What a screen draws. The scene paints each kind onto its own texture. */
 export type ScreenKind =
@@ -9,17 +34,18 @@ export type ScreenKind =
   | 'traffic'
   | 'flow'
   | 'latency'
-  | 'qos'
-  | 'speed'
   | 'devices'
-  | 'syslog'
   | 'config'
   | 'dns'
   | 'vms'
+  | 'pppoe'
   | 'alerts';
 
-/** Where a screen stands in the room: the video wall (3 across, 2 high), the desk arc, or the tablet at the desk's center. */
+/** Where a screen stands in the room: the video wall (4 TVs, 2 across and 2 high), the 5 monitors on the desk, or the tablet at the desk's center. */
 export type ScreenGroup = 'wall' | 'desk' | 'tablet';
+
+/** The screenshots `name-1.webp` … `name-count.webp` in `public/noc-builds`, converted from the originals in `techne-systems`. Each is the light picture; its dark twin sits beside it (see `darkShot`). */
+const shots = (name: string, count: number) => Array.from({ length: count }, (_, i) => `/noc-builds/${name}-${i + 1}.webp`);
 
 export interface SystemScreen {
   id: string;
@@ -27,134 +53,104 @@ export interface SystemScreen {
   kind: ScreenKind;
   /** The short name on the button and the heading of the explanation. */
   name: string;
-  /** The tools behind the screen. Only tools the site already lists as ones Techne deploys and supports. */
+  /** The tool behind the screen, shown above the heading. */
   tools: string;
   summary: string;
   points: string[];
+  /** Screenshots of the real tool, shown on the monitor in turn. A screen without any shows a drawn picture of the tool instead. */
+  images?: string[];
   /** A related page. Defaults to System integration. */
   more?: { label: string; page: keyof typeof PANEL_IDS };
 }
 
 /**
- * The monitoring and operations tools Techne deploys and supports, one screen each. The order is the order in
- * the room: the wall left to right and top to bottom, then the desk left to right, then the tablet.
+ * The monitoring and operations tools Techne deploys and supports, one screen each, with the explanation that opens
+ * beside it. The words are Techne's own, supplied for this page. The order is the order in the room: the wall left to
+ * right and top to bottom, then the desk left to right, then the tablet.
  */
 export const SYSTEM_SCREENS: SystemScreen[] = [
   {
     id: 'map',
     group: 'wall',
     kind: 'map',
-    name: 'Network map',
+    name: 'Live network map',
     tools: 'Weathermap',
-    summary: 'Draws your routers, switches and the links between them on one map, and colors each link by how full it is.',
+    images: shots('map', 9),
+    summary: 'Your whole network on one screen. Every link is coloured by how busy it is, so congestion and outages stand out at a glance.',
     points: [
-      'A congested or down link stands out without opening a device',
-      'Reads the same interface counters as the traffic graphs',
-      'Shows the whole network on one screen for the NOC',
+      'Engineers spot a red or down link in seconds, without opening a single router.',
+      'Shift handovers are faster, because everyone sees the same picture of the network.',
+      'Easy to explain an incident to management or clients by pointing at the map.',
     ],
   },
   {
     id: 'traffic',
     group: 'wall',
     kind: 'traffic',
-    name: 'Interface traffic',
+    name: 'Traffic graphs',
     tools: 'Cacti',
-    summary: 'Graphs the traffic on each port over time, polled from the devices over SNMP.',
+    images: shots('traffic', 2),
+    summary: 'Long-term traffic graphs for every port and uplink.',
     points: [
-      'History from the last few minutes to the last year',
-      'Capacity planning from real growth, not guesses',
-      'One graph per port on routers and switches',
+      'Shows daily peak hours, so maintenance can be scheduled at quiet times.',
+      'Flags links nearing capacity early, giving time to upgrade before customers feel it.',
+      'Provides ready-made usage graphs for client reports and billing checks.',
     ],
   },
   {
     id: 'flow',
     group: 'wall',
     kind: 'flow',
-    name: 'Traffic flows',
+    name: 'Flow analytics',
     tools: 'Akvorado',
-    summary: 'Collects NetFlow and IPFIX from your routers and shows who is sending traffic, to where, and through which network.',
+    images: shots('flow', 2),
+    summary: 'Shows where your traffic really goes, by network, peer and customer.',
     points: [
-      'Top sources, destinations, networks and ports',
-      'Shows where traffic enters and leaves, to inform peering and transit',
-      'Uses the same NetFlow and IPFIX export that our virtual services offer',
+      'Answers “who is using the bandwidth?” in seconds during a spike.',
+      'Helps spot DDoS attacks or abnormal traffic quickly.',
+      'Gives the data to decide which peering or transit links are worth adding.',
     ],
   },
   {
     id: 'latency',
     group: 'wall',
     kind: 'latency',
-    name: 'Latency and loss',
+    name: 'Latency & packet loss',
     tools: 'SmokePing',
-    summary: 'Sends probes to targets on a schedule and plots round-trip time and packet loss over time.',
+    images: shots('latency', 2),
+    summary: 'Measures latency, jitter and packet loss to key destinations around the clock.',
     points: [
-      'Loss and jitter show up as a wider band around the median',
-      'Reveals a degraded path while the link is still up',
-      'A record to compare against after a change',
-    ],
-  },
-  {
-    id: 'qos',
-    group: 'wall',
-    kind: 'qos',
-    name: 'Subscriber QoS',
-    tools: 'LibreQoS',
-    summary: 'Shapes subscriber traffic on an ISP network so one heavy user cannot crowd out everyone else.',
-    points: [
-      'Plans applied per subscriber',
-      'Keeps latency low when a link is busy',
-      'Built for ISP access networks',
-    ],
-  },
-  {
-    id: 'speed',
-    group: 'wall',
-    kind: 'speed',
-    name: 'Speed test',
-    tools: 'Ookla Speedtest server',
-    summary: 'An ISP-grade Speedtest server gives you and your customers an accurate view of network performance.',
-    points: [
-      'Server configuration tuned for accurate results',
-      'Customer-facing performance validation',
-      'Internal capacity validation workflows',
+      'Catches “slow internet” problems that uptime monitoring misses.',
+      'Proves whether an issue is in your network or upstream, which settles disputes with providers.',
+      'Gives a history to check when a customer says “it was slow last night”.',
     ],
   },
   {
     id: 'devices',
     group: 'desk',
     kind: 'devices',
-    name: 'Device status',
+    name: 'Device & port monitoring',
     tools: 'LibreNMS',
-    summary: 'Discovers routers, switches and servers, and tracks whether each one is up and how its ports are doing.',
+    images: shots('devices', 4),
+    summary: 'Automatically finds and monitors every router, switch and server.',
     points: [
-      'New devices are found automatically',
-      'Alert rules follow device and port state',
-      'Alerts go on to your escalation and ticketing tools',
-    ],
-  },
-  {
-    id: 'syslog',
-    group: 'desk',
-    kind: 'syslog',
-    name: 'Syslog',
-    tools: 'syslog',
-    summary: 'Gathers log messages from every device in one place, so a fault can be followed across the network.',
-    points: [
-      'One searchable stream instead of a login per device',
-      'Messages from different devices line up by time',
-      'Sits alongside SNMP and flow monitoring',
+      'New devices are picked up automatically, with no manual setup for each one.',
+      'One place to check device health: uptime, CPU, temperature, port errors.',
+      'Alerts on problems like a failing port or overheating switch before they cause an outage.',
     ],
   },
   {
     id: 'config',
     group: 'desk',
     kind: 'config',
-    name: 'Configuration backup',
-    tools: 'Oxidized, RANCID',
-    summary: 'Saves each device’s configuration on a schedule and shows what changed between versions.',
+    name: 'Config backup',
+    tools: 'Oxidized',
+    images: shots('config', 2),
+    summary: 'Automatically backs up every router and switch configuration, with full change history.',
     points: [
-      'Every change is kept as a version you can compare',
-      'Restore a known good configuration after a bad change',
-      'Pairs with our core and distribution configuration work',
+      'If a change breaks something, engineers see exactly what changed and roll back fast.',
+      'A dead device can be replaced and restored from the last saved config in minutes.',
+      'Keeps a clear record of who changed what, useful for audits and troubleshooting.',
     ],
     more: { label: 'Core network configuration', page: 'CORE_CONFIG' },
   },
@@ -162,13 +158,17 @@ export const SYSTEM_SCREENS: SystemScreen[] = [
     id: 'dns',
     group: 'desk',
     kind: 'dns',
-    name: 'Protective DNS',
-    tools: 'BIND 9, PowerDNS',
-    summary: 'Monitors, filters and blocks harmful domain queries, preventing access to infrastructure used by cybercriminals.',
+    name: 'NTC-compliant Protective DNS',
+    tools: 'PDNS',
+    images: shots('dns', 5),
+    summary:
+      'Blocks known malicious, phishing and malware domains before they reach subscribers, in compliance with NTC Memorandum Circular No. 001-01-2025, which requires all ISPs to implement Protective DNS.',
     points: [
-      'Required of Value-Added Service providers under NTC Memorandum No. 001-01-2025',
-      'Blocks malicious domains, phishing and fraud sites, and botnet command-and-control',
-      'Filtering happens in real time at the resolver level',
+      'Compliance: meets the NTC MC No. 001-01-2025 Protective DNS requirement without building it yourself.',
+      'Always current: blocklists update automatically as new threats are flagged.',
+      'Fewer infections and complaints: less abuse traffic and fewer support calls.',
+      'Protects your reputation: lowers the risk of your IP ranges being blacklisted.',
+      'Nothing to install: every subscriber is protected automatically.',
     ],
     more: { label: 'Protective DNS integration', page: 'PROTECTIVE_DNS' },
   },
@@ -176,27 +176,49 @@ export const SYSTEM_SCREENS: SystemScreen[] = [
     id: 'vms',
     group: 'desk',
     kind: 'vms',
-    name: 'Virtual machines',
+    // A no-break space before the dot keeps it from starting the second line of the heading.
+    name: 'Clustered virtualization\u00a0· High availability',
     tools: 'Proxmox VE',
-    summary: 'A virtualization platform for running monitoring, DNS and other servers as virtual machines on shared hosts.',
+    images: shots('vms', 1),
+    summary:
+      'The platform that runs the entire monitoring stack. Servers are joined in a Proxmox cluster, so every tool stays online even if a server fails.',
     points: [
-      'Several servers on one host instead of one box per tool',
-      'We deploy and support Proxmox VE',
-      'Our colocation suits monitoring and security platforms',
+      'High availability: if a server goes down, its tools restart automatically on another node, so the NOC keeps watching.',
+      'No single point of failure: tools are spread across several servers, so one hardware failure can’t take the command centre offline.',
+      'Maintenance without downtime: tools move live to another server, so hardware can be patched or replaced during the day.',
+      'Safe updates: snapshots and scheduled backups let a failed upgrade be rolled back in minutes.',
+      'Less hardware to manage: one clustered platform runs everything.',
     ],
     more: { label: 'Colocation', page: 'COLOCATION' },
+  },
+  {
+    id: 'pppoe',
+    group: 'desk',
+    kind: 'pppoe',
+    name: 'Subscriber session visibility',
+    tools: 'Centralized PPPoE monitoring',
+    images: shots('pppoe', 4),
+    summary:
+      'Every PPPoE subscriber session across all your BNG and NAS routers, monitored from one dashboard. See who is online, who dropped and why, in real time.',
+    points: [
+      'Single view: active sessions from every router and site in one place, without logging in to each device.',
+      'Faster troubleshooting: look up any subscriber to see session status, uptime, IP address and disconnect history in seconds.',
+      'Early outage detection: a sudden drop in active sessions on a router or area triggers an alert before complaints arrive.',
+      'Authentication insight: failed logins and RADIUS issues are flagged, so account and billing problems are resolved quickly.',
+      'Capacity planning: session trends per router and area show where to add capacity as your subscriber base grows.',
+    ],
   },
   {
     id: 'alerts',
     group: 'tablet',
     kind: 'alerts',
-    name: 'Alerts and escalation',
-    tools: 'Threshold and anomaly alerting',
-    summary: 'Turns monitoring data into alerts, and routes each one to the right person.',
+    name: 'Instant alerts',
+    tools: 'Telegram network alerts',
+    summary: 'Critical events go straight to engineers’ phones through Telegram: link down, BGP drop, high latency.',
     points: [
-      'Threshold and anomaly alerts with escalation policies',
-      'Routes directly into your existing ticketing workflows',
-      'Watched by our NOC around the clock',
+      'On-duty engineers are alerted in seconds, even away from the NOC.',
+      'The team sees the same alert in a group chat, so nobody duplicates work.',
+      'Faster response means shorter outages and fewer customer complaints.',
     ],
   },
 ];

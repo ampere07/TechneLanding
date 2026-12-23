@@ -13,7 +13,7 @@ const NEXT_PAGES = [
   {
     to: `/${PANEL_IDS.NETWORK_BUILDOUT}`,
     eyebrow: 'Our work',
-    title: 'Network Buildout',
+    title: 'Network Builds',
     desc: 'See completed deployments across the Philippines, with photos from site to handover.',
   },
   {

@@ -139,8 +139,8 @@ export const Header: React.FC = () => {
 
               <NavLink to={`/${PANEL_IDS.PRICING}`} className={navLinkClass}>Request a quote</NavLink>
               <NavLink to={`/${PANEL_IDS.BLOG}`} className={navLinkClass}>Engagement</NavLink>
-              <NavLink to={`/${PANEL_IDS.NETWORK_BUILDOUT}`} className={navLinkClass}>Network Buildout</NavLink>
-              <NavLink to={`/${PANEL_IDS.SYSTEM}`} className={navLinkClass}>System</NavLink>
+              <NavLink to={`/${PANEL_IDS.NETWORK_BUILDOUT}`} className={navLinkClass}>Network Builds</NavLink>
+              <NavLink to={`/${PANEL_IDS.SYSTEM}`} className={navLinkClass}>NOC Builds</NavLink>
               <NavLink to={`/${PANEL_IDS.ABOUT}`} className={navLinkClass}>About</NavLink>
               <NavLink to={`/${PANEL_IDS.FAQ}`} className={navLinkClass}>FAQ</NavLink>
             </nav>
@@ -179,8 +179,8 @@ export const Header: React.FC = () => {
                 ))}
                 <Link to={`/${PANEL_IDS.PRICING}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Request a quote</Link>
                 <Link to={`/${PANEL_IDS.BLOG}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Engagement</Link>
-                <Link to={`/${PANEL_IDS.NETWORK_BUILDOUT}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Network Buildout</Link>
-                <Link to={`/${PANEL_IDS.SYSTEM}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">System</Link>
+                <Link to={`/${PANEL_IDS.NETWORK_BUILDOUT}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">Network Builds</Link>
+                <Link to={`/${PANEL_IDS.SYSTEM}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">NOC Builds</Link>
                 <Link to={`/${PANEL_IDS.ABOUT}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">About</Link>
                 <Link to={`/${PANEL_IDS.FAQ}`} onClick={closeAll} className="block py-3 border-b border-rule font-medium text-ink">FAQ</Link>
                 <div className="pt-4 flex flex-col gap-3">

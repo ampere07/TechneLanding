@@ -1,5 +1,5 @@
-import type { ScreenKind } from '../content/system';
-import { hash, noise, wave } from './screenData';
+import { darkShot, type ScreenGroup, type ScreenKind } from '../content/system';
+import { hash, wave } from './screenData';
 
 /**
  * Paints the picture on each monitor in the control room. The pictures are illustrations of what each tool shows,
@@ -38,7 +38,7 @@ const LIGHT: typeof DARK = {
 let C = DARK;
 
 const SANS = '"IBM Plex Sans", system-ui, sans-serif';
-const MONO = '"IBM Plex Mono", ui-monospace, Consolas, monospace';
+export const MONO = '"IBM Plex Mono", ui-monospace, Consolas, monospace';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -49,8 +49,11 @@ const trace = (seed: number, p: number, n: number, span: number) => Array.from({
 
 // ---------------------------------------------------------------- the drawing
 
+/** How much bigger the words are drawn. The wall's TVs are wide, so they are shown smaller on the screen than a monitor is, and need larger words to read the same. */
+let T = 1;
+
 const text = (g: Ctx, s: string, x: number, y: number, size: number, color = C.text, font = SANS, align: CanvasTextAlign = 'left') => {
-  g.font = `${size}px ${font}`;
+  g.font = `${size * T}px ${font}`;
   g.fillStyle = color;
   g.textAlign = align;
   g.textBaseline = 'middle';
@@ -129,19 +132,6 @@ const LINKS: [number, number][] = [[0, 1], [0, 2], [1, 2], [1, 3], [1, 4], [2, 5
 /** The color of a link half at a given load, like a weathermap. */
 const tone = (load: number) => (load < 0.5 ? C.green : load < 0.7 ? C.teal : load < 0.82 ? C.amber : C.red);
 
-const LOG: [string, string, string][] = [
-  ['info', 'core-1', 'BGP neighbor session established'], ['info', 'dist-2', 'Interface xe-0/0/3 link up'],
-  ['warn', 'edge-1', 'Interface utilization above threshold'], ['info', 'sw-4', 'Configuration saved by operator'],
-  ['info', 'core-2', 'OSPF adjacency full'], ['err', 'dist-3', 'Interface xe-0/0/7 link down'],
-  ['info', 'dist-3', 'Interface xe-0/0/7 link up'], ['info', 'srv-1', 'NTP synchronized'],
-  ['warn', 'olt-2', 'Optical power low on port 5'], ['info', 'core-1', 'BFD session up'],
-  ['info', 'edge-1', 'Interface utilization normal'], ['info', 'sw-2', 'STP topology change'],
-  ['info', 'dist-1', 'LLDP neighbor added'], ['info', 'core-2', 'Route table updated'],
-  ['info', 'olt-1', 'ONU registered on port 3'], ['info', 'sw-1', 'Interface xe-0/0/5 link up'],
-  ['warn', 'dist-4', 'Interface error count rising'], ['info', 'srv-2', 'DNS resolver cache flushed'],
-  ['info', 'edge-2', 'BGP session established'], ['info', 'core-3', 'Route table updated'],
-];
-
 const CONFIG: [string, string][] = [
   [' ', 'interface xe-0/0/1'], [' ', '  description uplink to transit'], ['-', '  mtu 1500'], ['+', '  mtu 9000'],
   [' ', '  ip address 192.0.2.1/30'], [' ', '!'], [' ', 'router bgp 64500'], [' ', '  neighbor 192.0.2.2 remote-as 64501'],
@@ -157,15 +147,6 @@ const ALERTS: ['red' | 'amber' | 'green', string, string][] = [
   ['red', 'BGP session down', 'Escalated to on-call'], ['amber', 'Optical power low', 'Open'],
   ['green', 'Utilization normal', 'Resolved'], ['amber', 'Packet loss on upstream', 'Acknowledged'],
 ];
-
-/** The speed test repeats every 12 seconds: the needle climbs, holds, and falls back. Returns 0 to 1. */
-const speedAt = (t: number) => {
-  const run = Math.floor(t / 12);
-  const s = t - run * 12;
-  const top = 0.55 + 0.3 * hash(5, run);
-  const v = s < 4 ? top * (1 - (1 - s / 4) ** 3) : s < 9 ? top : s < 10 ? top * (10 - s) : 0;
-  return v ? Math.max(0, v + 0.03 * (noise(6, t * 4) - 0.5) * 2) : 0;
-};
 
 const deviceGrid = (w: number, h: number) => ({ cw: (w - 24 - 10 * 5) / 6, ch: (h - 64 - 10 * 5) / 6 });
 
@@ -303,75 +284,6 @@ const KINDS: Record<ScreenKind, Kind> = {
     },
   },
 
-  qos: {
-    rate: 3,
-    base(g, w) {
-      text(g, 'Subscriber', 22, 62, 13, C.muted);
-      text(g, 'Plan usage', 220, 62, 13, C.muted);
-      for (let i = 0; i < 9; i++) {
-        const y = 78 + i * 38;
-        rect(g, 12, y, w - 24, 32, i % 2 ? C.bg : C.panel, 3);
-        text(g, `Subscriber ${String.fromCharCode(65 + i)}`, 22, y + 16, 14, C.text);
-        rect(g, 220, y + 10, w - 260, 12, C.line, 6);
-      }
-    },
-    live(g, w, _h, t) {
-      for (let i = 0; i < 9; i++) {
-        const used = 0.2 + 0.7 * ((wave(77 + i, t * 0.12) - 0.18) / 0.72);
-        rect(g, 220, 78 + i * 38 + 10, (w - 260) * used, 12, used > 0.82 ? C.amber : C.teal, 6);
-      }
-    },
-  },
-
-  speed: {
-    rate: 12,
-    base(g, w, h) {
-      g.lineCap = 'round';
-      g.lineWidth = 26;
-      g.strokeStyle = C.line;
-      g.beginPath();
-      g.arc(w / 2, h * 0.66, h * 0.36, Math.PI * 0.85, Math.PI * 2.15);
-      g.stroke();
-      g.lineCap = 'butt';
-      ['Download', 'Upload', 'Latency'].forEach((name, i) => {
-        const x = 40 + i * ((w - 80) / 3);
-        const bw = (w - 80) / 3 - 14;
-        rect(g, x, h - 76, bw, 52, C.panel, 4);
-        text(g, name, x + 12, h - 60, 13, C.muted);
-        rect(g, x + 12, h - 40, bw - 24, 8, C.line, 4);
-      });
-    },
-    live(g, w, h, t) {
-      const cx = w / 2;
-      const cy = h * 0.66;
-      const r = h * 0.36;
-      const v = speedAt(t);
-      const a = Math.PI * (0.85 + 1.3 * v);
-      g.lineCap = 'round';
-      g.lineWidth = 26;
-      if (v > 0.01) {
-        g.strokeStyle = C.teal;
-        g.beginPath();
-        g.arc(cx, cy, r, Math.PI * 0.85, a);
-        g.stroke();
-      }
-      g.strokeStyle = C.text;
-      g.lineWidth = 5;
-      g.beginPath();
-      g.moveTo(cx, cy);
-      g.lineTo(cx + Math.cos(a) * (r - 30), cy + Math.sin(a) * (r - 30));
-      g.stroke();
-      g.fillStyle = C.text;
-      g.beginPath();
-      g.arc(cx, cy, 11, 0, Math.PI * 2);
-      g.fill();
-      const bw = (w - 80) / 3 - 14;
-      [v, v * 0.7, 0.15 + 0.2 * noise(8, t * 0.5)].forEach((share, i) => {
-        rect(g, 40 + i * ((w - 80) / 3) + 12, h - 40, Math.max(0.01, (bw - 24) * share), 8, i === 2 ? C.amber : C.teal, 4);
-      });
-    },
-  },
-
   devices: {
     rate: 1,
     base(g, w, h) {
@@ -389,26 +301,6 @@ const KINDS: Record<ScreenKind, Kind> = {
       for (let i = 0; i < 36; i++) {
         const roll = hash(i + 300, Math.floor(t / 5));
         rect(g, 12 + (i % 6) * (cw + 10), 54 + Math.floor(i / 6) * (ch + 10), 5, ch, roll < 0.01 ? C.red : roll < 0.05 ? C.amber : C.green, 2);
-      }
-    },
-  },
-
-  syslog: {
-    rate: 1 / 1.4,
-    live(g, w, _h, t) {
-      // The log moves up a line at a time and the newest line arrives at the bottom.
-      const n = Math.floor(t / 1.4);
-      for (let i = 0; i < 14; i++) {
-        const k = n + i;
-        const [level, host, msg] = LOG[k % LOG.length];
-        const y = 62 + i * 25;
-        if (k % 2) {
-          g.fillStyle = C.panel;
-          g.fillRect(0, y - 12, w, 25);
-        }
-        text(g, level, 14, y, 13, level === 'err' ? C.red : level === 'warn' ? C.amber : C.muted, MONO);
-        text(g, host, 70, y, 13, C.teal, MONO);
-        text(g, msg, 150, y, 13, C.text, MONO);
       }
     },
   },
@@ -488,6 +380,34 @@ const KINDS: Record<ScreenKind, Kind> = {
     },
   },
 
+  pppoe: {
+    rate: 4,
+    base(g, w) {
+      const split = w * 0.58;
+      gridLines(g, 20, 70, split - 30, 170);
+      text(g, 'Active sessions', 20, 262, 14, C.muted);
+      rect(g, 20, 282, 12, 12, C.teal, 2);
+      text(g, 'Online', 40, 288, 13, C.text);
+      rect(g, 120, 282, 12, 12, C.red, 2);
+      text(g, 'Dropped', 140, 288, 13, C.text);
+      text(g, 'Sessions by router', split + 10, 64, 14, C.muted);
+      ['bng-1', 'bng-2', 'nas-1', 'nas-2', 'nas-3'].forEach((name, i) => {
+        text(g, name, split + 10, 92 + i * 46, 14, C.text, MONO);
+        rect(g, split + 10, 106 + i * 46, w - split - 36, 10, C.line, 5);
+      });
+    },
+    live(g, w, _h, t) {
+      const split = w * 0.58;
+      // Sessions stay high and drift a little, and a few drop now and then.
+      area(g, 20, 70, split - 30, 170, trace(95, t * 0.2, 44, 6).map((v) => 0.45 + v * 0.5), C.teal);
+      area(g, 20, 70, split - 30, 170, trace(96, t * 0.2, 44, 6).map((v) => v * 0.18), C.red);
+      [0.9, 0.78, 0.62, 0.5, 0.36].forEach((share, i) => {
+        const level = Math.min(1, share * (0.9 + 0.2 * (wave(410 + i, t * 0.08) - 0.18)));
+        rect(g, split + 10, 106 + i * 46, (w - split - 36) * level, 10, C.teal, 5);
+      });
+    },
+  },
+
   alerts: {
     rate: 1 / 2.4,
     live(g, w, _h, t) {
@@ -505,14 +425,18 @@ const KINDS: Record<ScreenKind, Kind> = {
   },
 };
 
-/** Logical size of a screen picture. The canvas is drawn at `scale` times this for sharpness. */
-const SCREEN_SIZE = { wide: { w: 768, h: 432 }, tablet: { w: 576, h: 432 } };
+/**
+ * Logical size of a screen picture, by where the screen stands: the wall's TVs are wide (the shape of `TV` in
+ * `ControlRoom.ts`), the desk's monitors are 16:9 and the tablet is 4:3. The canvas is drawn at `scale` times this for sharpness.
+ */
+const SCREEN_SIZE: Record<ScreenGroup, { w: number; h: number }> = { wall: { w: 1097, h: 432 }, desk: { w: 768, h: 432 }, tablet: { w: 576, h: 432 } };
 
 const TITLES: Record<ScreenKind, [string, string]> = {
   map: ['Network map', 'Weathermap'], traffic: ['Interface traffic', 'Cacti'], flow: ['Traffic flows', 'Akvorado'],
-  latency: ['Latency and loss', 'SmokePing'], qos: ['Subscriber QoS', 'LibreQoS'], speed: ['Speed test', 'Ookla'],
-  devices: ['Devices', 'LibreNMS'], syslog: ['Syslog', 'syslog'], config: ['Configuration changes', 'Oxidized'],
-  dns: ['Protective DNS', 'BIND 9 · PowerDNS'], vms: ['Virtual machines', 'Proxmox VE'], alerts: ['Alerts', 'Escalation'],
+  latency: ['Latency and loss', 'SmokePing'],
+  devices: ['Devices', 'LibreNMS'], config: ['Configuration changes', 'Oxidized'],
+  dns: ['Protective DNS', 'BIND 9 · PowerDNS'], vms: ['Virtual machines', 'Proxmox VE'], pppoe: ['PPPoE sessions', 'BNG · NAS'],
+  alerts: ['Alerts', 'Telegram'],
 };
 
 export interface LiveScreen {
@@ -526,11 +450,42 @@ export interface LiveScreen {
   setDark: (dark: boolean) => void;
   /** Changes how many pixels the picture has. The canvas is cleared, so the next update paints it again. */
   setScale: (scale: number) => void;
+  /** How many screenshots it has. With none it only has the drawn picture. */
+  readonly slides: number;
+  /** The screenshot on show. */
+  readonly slide: number;
+  /** Shows another screenshot, going round at either end. The next update paints it. */
+  setSlide: (index: number) => void;
+  /** Settles once the first screenshot is ready to draw, or has failed, in which case the drawn picture stands in for it. */
+  readonly ready: Promise<void>;
 }
 
-export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, dark: boolean): LiveScreen => {
-  const { w, h } = tablet ? SCREEN_SIZE.tablet : SCREEN_SIZE.wide;
+/** The colour of a screenshot's left edge, for the bars at its sides when it does not fill the screen. */
+let probe: CanvasRenderingContext2D | undefined;
+const edges = new WeakMap<HTMLImageElement, string>();
+const edgeOf = (img: HTMLImageElement) => {
+  let colour = edges.get(img);
+  if (!colour) {
+    if (!probe) {
+      const one = document.createElement('canvas');
+      one.width = one.height = 1;
+      probe = one.getContext('2d', { willReadFrequently: true })!;
+    }
+    probe.drawImage(img, 0, Math.floor(img.naturalHeight / 2), 1, 1, 0, 0, 1, 1);
+    const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+    edges.set(img, (colour = `rgb(${r} ${g} ${b})`));
+  }
+  return colour;
+};
+
+/**
+ * A screen shows the screenshots in `images` one at a time, whole and centred. Until a screenshot has loaded, or if it
+ * fails to, and for a screen that has none, it shows the picture of the tool drawn here.
+ */
+export const createScreen = (kind: ScreenKind, group: ScreenGroup, scale: number, dark: boolean, images: string[] = []): LiveScreen => {
+  const { w, h } = SCREEN_SIZE[group];
   const spec = KINDS[kind];
+  const words = group === 'wall' ? 1.3 : 1;
   const canvasOf = () => {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale);
@@ -542,6 +497,7 @@ export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, d
   const b = base.getContext('2d')!;
   const paintBase = () => {
     C = dark ? DARK : LIGHT;
+    T = words;
     b.setTransform(scale, 0, 0, scale, 0, 0);
     frame(b, w, h, ...TITLES[kind]);
     spec.base?.(b, w, h);
@@ -551,16 +507,62 @@ export const createScreen = (kind: ScreenKind, tablet: boolean, scale: number, d
   const canvas = canvasOf();
   const g = canvas.getContext('2d')!;
   let last = NaN;
+  let slide = 0;
+  /** The screenshot last drawn. It stays up while the one stepped to is still loading, so the drawn picture never flashes between them. */
+  let on: HTMLImageElement | undefined;
+  /** The light and the dark screenshots, loaded as each is first needed. */
+  const pics: HTMLImageElement[][] = [[], []];
+  const pic = (i: number, isDark = dark) => {
+    const list = pics[+isDark];
+    if (!list[i]) {
+      const img = (list[i] = new Image());
+      img.src = isDark ? darkShot(images[i]) : images[i];
+      // Decoded before it is needed, so drawing it later costs nothing. It paints on the next update.
+      img.decode().then(() => (last = NaN), () => undefined);
+    }
+    return list[i];
+  };
+  const shot = () => {
+    const img = images.length ? pic(slide) : undefined;
+    return img?.complete && img.naturalWidth ? img : undefined;
+  };
   return {
     canvas,
     get dark() {
       return dark;
     },
+    slides: images.length,
+    get slide() {
+      return slide;
+    },
+    // The other theme's first screenshot follows, so changing theme swaps it at once.
+    ready: images.length ? pic(0).decode().then(() => void pic(0, !dark), () => undefined) : Promise.resolve(),
+    setSlide(index) {
+      if (!images.length) return;
+      slide = ((index % images.length) + images.length) % images.length;
+      last = NaN;
+    },
     update(t) {
-      const step = Math.floor(t * spec.rate);
+      const img = shot() ?? on;
+      const step = img ? 0 : Math.floor(t * spec.rate);
       if (step === last) return false;
       last = step;
+      if (img) {
+        on = img;
+        const k = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+        const sw = img.naturalWidth * k;
+        const sh = img.naturalHeight * k;
+        g.fillStyle = edgeOf(img);
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh);
+        // Both neighbours are loaded ahead, so stepping either way is instant.
+        pic((slide + 1) % images.length);
+        pic((slide + images.length - 1) % images.length);
+        return true;
+      }
       C = dark ? DARK : LIGHT;
+      T = words;
       g.save();
       g.drawImage(base, 0, 0);
       g.scale(scale, scale);

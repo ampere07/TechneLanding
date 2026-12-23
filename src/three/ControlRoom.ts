@@ -3,24 +3,43 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { PANEL, type SystemScreen } from '../content/system';
 import { getTheme, subscribeTheme } from '../theme';
-import { createScreen, type LiveScreen } from './systemScreens';
+import { createScreen, MONO, type LiveScreen } from './systemScreens';
 
 /**
- * ControlRoom draws a network operations room: a video wall of six screens, a curved desk with five monitors and a
+ * ControlRoom draws a network operations room: a video wall of four TVs, a curved desk with five monitors and a
  * tablet. Each screen belongs to one tool Techne deploys. Choosing a screen moves the camera in front of it.
  *
- * The room never animates by itself. It renders once, again when the pointer moves over a screen, and for the short
- * camera move when a screen is chosen. Nothing loops, sways or glows.
+ * The room never animates by itself, apart from the data on the screens and the screenshots on the monitors that have
+ * several, which move on every few seconds. It renders once, again when the pointer moves over a screen, and for the
+ * short camera move when a screen is chosen. Nothing loops, sways or glows.
  */
 
 // Model units are meters. The desk is an arc around a point in front of it, where the operators sit.
 const R = 3.6;
 const DESK_TOP = 0.74;
-const DESK_HALF_ARC = 0.58;
+/** Wide enough for five monitors 0.22 radians apart, with the same margin at each end as four had. */
+const DESK_HALF_ARC = 0.69;
 const WALL_Z = -4.6;
 const BACK_Z = -4.9;
 const WALL_Y = 2.2;
-const ROOM = { halfWidth: 4.6, front: 12, height: 3.6 };
+/** One TV on the video wall: wide, about 2.5 to 1 (its picture is 1097 by 432 in `systemScreens.ts`). */
+const TV = { w: 3, h: 1.18125, gap: 0.05 };
+/** The width of the video wall's panel, and of the clock bar over it. */
+const WALL_W = 2 * TV.w + TV.gap + 0.2;
+/** The ceiling is high enough for the clocks above the video wall (its top edge is `CLOCKS_Y + 0.28`). */
+const ROOM = { halfWidth: 4.6, front: 12, height: 4.3 };
+/** The row of clocks above the video wall: the operators' own time first, then where their carriers and customers are. */
+const CLOCKS = [
+  { city: 'Manila', zone: 'Asia/Manila' },
+  { city: 'Tokyo', zone: 'Asia/Tokyo' },
+  { city: 'UTC', zone: 'UTC' },
+  { city: 'Los Angeles', zone: 'America/Los_Angeles' },
+];
+const CLOCKS_Y = 3.795;
+/** The same green as the page's heading text, so the first clock reads as part of it. */
+const SIGNAL = '#46d39a';
+/** The space kept between the heading's last line and the top of the clocks, in CSS pixels. */
+const HEADING_GAP = 16;
 
 const BEZEL = '#0b0c0d';
 const HOVER = new THREE.MeshBasicMaterial({ color: '#63b4b5' });
@@ -39,6 +58,11 @@ const REDUCED_DATA_MS = 500;
  */
 const PER_STEP = 2;
 const PER_STEP_REDUCED = 6;
+/** The longest the walk waits for the first screenshots, so a slow connection never holds up the room. */
+const PICTURES_WAIT_MS = 2500;
+/** How long a monitor with several screenshots stays on one, and how long the old one takes to fade out over the next. */
+const SLIDE_MS = 6000;
+const SLIDE_FADE_MS = 400;
 /** If frames take longer than this on average the device is struggling: the room drops to a lower quality for good. */
 const SLOW_FRAME_MS = 40;
 /** The walk in through the door when the page opens. Reduced motion gets a short one with no bobbing. */
@@ -78,6 +102,8 @@ export interface FocusRect {
   top: number;
   right: number;
   bottom: number;
+  /** The lowest the top of a panel beside the screen can start and still fit above the stage's bottom edge. */
+  fit: number;
 }
 
 export interface ControlRoomOptions {
@@ -88,9 +114,31 @@ export interface ControlRoomOptions {
   onReady: () => void;
   /** Called once the camera has first come to rest, after the walk in or after the first screen is chosen. */
   onArrived: () => void;
+  /** Called with the number of the screenshot on show when a screen is chosen, and again each time it is stepped. */
+  onSlide: (index: number) => void;
   /** How tall the explanation panel is, in CSS pixels, or 0 if it is not on the page. Used to center the screen and the panel together. */
   panelHeight: () => number;
+  /** How far down the stage the heading text reaches, in CSS pixels. The room is framed to start below it. */
+  topInset: () => number;
 }
+
+/** A screen's moving picture and the texture it is uploaded to. */
+interface LiveEntry {
+  id: string;
+  screen: LiveScreen;
+  texture: THREE.CanvasTexture;
+  overview: number;
+  scale: number;
+}
+
+/** Removes a monitor's old picture, a plane laid over it by `snapshot`, and frees what it used. */
+const dropOverlay = (mesh: THREE.Mesh) => {
+  mesh.removeFromParent();
+  mesh.geometry.dispose();
+  const material = mesh.material as THREE.MeshBasicMaterial;
+  material.map?.dispose();
+  material.dispose();
+};
 
 const canvasTexture = (source: HTMLCanvasElement, repeat?: [number, number]) => {
   const texture = new THREE.CanvasTexture(source);
@@ -195,8 +243,16 @@ export class ControlRoom {
   /** The light the screens throw on the room. Off in daylight, and the only light left once the ceiling lights go out. */
   private spill!: THREE.PointLight;
   private wallGlow!: THREE.PointLight;
-  /** Each screen's moving picture and the texture it is uploaded to. */
-  private readonly live: { id: string; screen: LiveScreen; texture: THREE.CanvasTexture; overview: number; scale: number }[] = [];
+  private readonly live: LiveEntry[] = [];
+  /** When each monitor with several screenshots moves to its next, in `performance.now()` time. Each has its own, so no two change in the same frame. */
+  private readonly slideDue = new Map<string, number>();
+  /** False while the timers are stopped. They are set again, spread out, the next frame after they stop being held. */
+  private slidesRunning = false;
+  /** The old pictures of monitors that have just changed screenshot, fading out over the new ones. */
+  private slideFades: { mesh: THREE.Mesh; start: number }[] = [];
+  /** False while the room is scrolled out of sight. */
+  private inView = true;
+  private readonly visibility: IntersectionObserver;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   /** Something besides the data changed (a hover, a resize), so the next frame has to be drawn. */
   private dirty = false;
@@ -215,6 +271,11 @@ export class ControlRoom {
   /** The average time between frames, in milliseconds. */
   private frameMs = 16;
   private slow = false;
+  private clockCanvas!: HTMLCanvasElement;
+  private clockTexture!: THREE.CanvasTexture;
+  private clockFormats: Intl.DateTimeFormat[] = [];
+  /** The second the clocks last showed, so they are only painted when it changes. */
+  private clockSecond = -1;
 
   private readonly host: HTMLElement;
   private readonly options: ControlRoomOptions;
@@ -241,6 +302,7 @@ export class ControlRoom {
     this.buildRoom();
     this.buildDesk();
     this.buildScreens();
+    this.buildClocks();
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -249,6 +311,12 @@ export class ControlRoom {
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
+    this.visibility = new IntersectionObserver(([entry]) => {
+      this.inView = entry.isIntersecting;
+      this.slidesRunning = false;
+    });
+    this.visibility.observe(host);
+    document.addEventListener('visibilitychange', this.onVisibility);
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointermove', this.onMove);
     canvas.addEventListener('pointerleave', this.onLeave);
@@ -262,12 +330,13 @@ export class ControlRoom {
     // came into view during the walk, each new kind of surface would stall a frame or more. The hover frames are
     // never visible at this point, so they are shown for this once, to be compiled with the rest.
     this.halos.forEach((halo) => (halo.visible = true));
-    this.renderer
-      .compileAsync(this.scene, this.camera)
-      .catch(() => undefined)
+    // The screenshots are waited for too, so no monitor is seen changing from its drawn picture to its screenshot.
+    const pictures = Promise.race([Promise.all(this.live.map(({ screen }) => screen.ready)), new Promise((done) => setTimeout(done, PICTURES_WAIT_MS))]);
+    Promise.all([this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined), pictures])
       .then(() => {
         if (this.disposed) return;
         this.halos.forEach((halo) => (halo.visible = false));
+        for (const { screen, texture } of this.live) if (screen.update(performance.now() / 1000)) texture.needsUpdate = true;
         this.started = true;
         // The room opens with a walk in through the door and up to the desk.
         const from = this.introPose();
@@ -294,7 +363,7 @@ export class ControlRoom {
       this.applyLight(to);
     } else {
       // The lights start to fade now. The monitors change picture one at a time on the frames that follow, the one
-      // being looked at first, because changing all twelve at once would stall a frame or more.
+      // being looked at first, because changing all ten at once would stall a frame or more.
       const waiting = this.live.map((_, index) => index).filter((index) => this.live[index].screen.dark !== dark);
       waiting.sort((a, b) => Number(this.live[b].id === this.selected) - Number(this.live[a].id === this.selected));
       const ms = this.reducedMotion.matches ? REDUCED_THEME_MS : THEME_MS;
@@ -346,13 +415,7 @@ export class ControlRoom {
     const fade = this.themeFade;
     if (!fade) return;
     this.themeFade = null;
-    for (const { mesh } of fade.overlays) {
-      mesh.removeFromParent();
-      mesh.geometry.dispose();
-      const material = mesh.material as THREE.MeshBasicMaterial;
-      material.map?.dispose();
-      material.dispose();
-    }
+    for (const { mesh } of fade.overlays) dropOverlay(mesh);
   }
 
   // ---------------------------------------------------------------- the room
@@ -497,7 +560,7 @@ export class ControlRoom {
     const body = new THREE.Mesh(new THREE.BoxGeometry(w + margin * 2, h + margin * 2, depth), bezel);
     body.position.z = -depth / 2;
     body.castShadow = true;
-    const screen = createScreen(spec.kind, spec.group === 'tablet', scale, this.dark);
+    const screen = createScreen(spec.kind, spec.group, scale, this.dark, spec.images);
     screen.update(performance.now() / 1000);
     const texture = canvasTexture(screen.canvas);
     this.live.push({ id: spec.id, screen, texture, overview: scale, scale });
@@ -525,22 +588,19 @@ export class ControlRoom {
     const desk = this.options.screens.filter((s) => s.group === 'desk');
     const tablet = this.options.screens.find((s) => s.group === 'tablet');
 
-    // Video wall: three across, two high, on a dark panel.
-    const pw = 2;
-    const ph = 1.125;
-    const gap = 0.05;
-    this.box(3 * pw + 0.3, 2 * ph + 0.3, 0.06, new THREE.MeshStandardMaterial({ color: '#0d0e0f', roughness: 0.8 }), [0, WALL_Y, WALL_Z - 0.03]);
+    // Video wall: four wide TVs, two across and two high, on a dark panel.
+    this.box(WALL_W, 2 * TV.h + TV.gap + 0.2, 0.06, new THREE.MeshStandardMaterial({ color: '#0d0e0f', roughness: 0.8 }), [0, WALL_Y, WALL_Z - 0.03]);
     wall.forEach((spec, i) => {
-      const group = this.addScreen(spec, pw, ph, 0.05, 0.012, 0.8);
-      group.position.set(((i % 3) - 1) * (pw + gap), WALL_Y + (0.5 - Math.floor(i / 3)) * (ph + gap), WALL_Z);
+      const group = this.addScreen(spec, TV.w, TV.h, 0.05, 0.012, 0.8);
+      group.position.set(((i % 2) - 0.5) * (TV.w + TV.gap), WALL_Y + (0.5 - Math.floor(i / 2)) * (TV.h + TV.gap), WALL_Z);
     });
 
-    // Desk: five monitors on stands, each facing the operators' seat, with a keyboard and mouse in front.
-    const mw = 0.66;
-    const mh = 0.375;
+    // Desk: five monitors in an arc, each facing the operators' seat on its own stand, with a keyboard and mouse in front.
+    const mw = 0.72;
+    const mh = 0.405;
     const lift = 0.11;
     desk.forEach((spec, i) => {
-      const theta = (i - (desk.length - 1) / 2) * 0.205;
+      const theta = (i - (desk.length - 1) / 2) * 0.22;
       const group = this.addScreen(spec, mw, mh, 0.03, 0.011, 0.65);
       group.position.copy(polar(R - 0.05, theta)).setY(DESK_TOP + lift + mh / 2);
       group.rotation.y = -theta;
@@ -573,13 +633,80 @@ export class ControlRoom {
     }
   }
 
+  /** A black bar over the video wall with a clock in it for each place. It is hardware, so it looks the same in light and dark. */
+  private buildClocks() {
+    this.box(WALL_W, 0.56, 0.06, new THREE.MeshStandardMaterial({ color: '#0d0e0f', roughness: 0.8 }), [0, CLOCKS_Y, WALL_Z - 0.03]);
+    this.clockFormats = CLOCKS.map(({ zone }) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }));
+    this.clockCanvas = document.createElement('canvas');
+    this.clockCanvas.width = 1540;
+    this.clockCanvas.height = 110;
+    this.clockTexture = canvasTexture(this.clockCanvas);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(WALL_W - 0.14, 0.44), new THREE.MeshBasicMaterial({ map: this.clockTexture, toneMapped: false }));
+    face.position.set(0, CLOCKS_Y, WALL_Z + 0.003);
+    this.scene.add(face);
+    this.paintClocks(Math.floor(Date.now() / 1000));
+  }
+
+  private paintClocks(second: number) {
+    this.clockSecond = second;
+    const g = this.clockCanvas.getContext('2d')!;
+    const { width, height } = this.clockCanvas;
+    const cell = width / CLOCKS.length;
+    g.fillStyle = '#0b0c0d';
+    g.fillRect(0, 0, width, height);
+    g.textAlign = 'center';
+    CLOCKS.forEach(({ city }, i) => {
+      if (i) {
+        g.fillStyle = 'rgba(255,255,255,0.12)';
+        g.fillRect(cell * i - 1, 20, 2, height - 40);
+      }
+      g.fillStyle = i === 0 ? SIGNAL : '#aeb7be';
+      g.font = `500 22px ${MONO}`;
+      g.fillText(city.toUpperCase(), cell * (i + 0.5), 36);
+      g.fillStyle = i === 0 ? SIGNAL : '#f2f5f7';
+      g.font = `600 50px ${MONO}`;
+      g.fillText(this.clockFormats[i].format(second * 1000), cell * (i + 0.5), 90);
+    });
+  }
+
+  /** Paints the clocks again if the second has changed. Returns whether it did. */
+  private updateClocks() {
+    const second = Math.floor(Date.now() / 1000);
+    if (second === this.clockSecond) return false;
+    this.paintClocks(second);
+    this.clockTexture.needsUpdate = true;
+    return true;
+  }
+
   // ------------------------------------------------------------ camera moves
 
   private homePose(): Pose {
     // A narrow stage needs the camera further back to keep the whole wall and both ends of the desk in view.
     const halfH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect;
     const z = Math.max(4.6, WALL_Z + 3.4 / halfH, 1 + 2.4 / halfH);
-    return { pos: new THREE.Vector3(0, 1.75, z), look: new THREE.Vector3(0, 1.45, -3), shift: 0, shiftY: 0 };
+    const pos = new THREE.Vector3(0, 1.75, z);
+    const look = new THREE.Vector3(0, 1.45, -3);
+    return { pos, look, shift: 0, shiftY: this.headroom(pos, look) };
+  }
+
+  /**
+   * How far the picture moves, as a share of the stage's height (up is positive), so that the clocks start just
+   * below the heading text over the top of the room. On a tall phone that is up, which brings the room close to the
+   * heading and leaves the floor below it for the list.
+   */
+  private headroom(pos: THREE.Vector3, look: THREE.Vector3) {
+    const height = this.host.clientHeight;
+    const inset = this.options.topInset();
+    if (!inset || !height) return 0;
+    const view = this.camera.clone();
+    view.clearViewOffset();
+    view.position.copy(pos);
+    view.lookAt(look);
+    view.updateMatrixWorld();
+    const top = ((1 - new THREE.Vector3(0, CLOCKS_Y + 0.28, WALL_Z).project(view).y) / 2) * height;
+    // Never more than a third of the stage either way, so a very short stage keeps its desk in view and lets the heading overlap.
+    const down = Math.min(Math.max(-height / 3, inset + HEADING_GAP - top), height / 3);
+    return -down / height;
   }
 
   /** Just inside the door, where the walk starts. A narrow stage starts further back, so the doorway still fits in the picture. */
@@ -648,7 +775,7 @@ export class ControlRoom {
     const { w, h } = group.userData as { w: number; h: number };
     const { clientWidth: width, clientHeight: height } = this.host;
     this.camera.updateMatrixWorld();
-    const rect = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    const rect = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity, fit: height - 16 - this.options.panelHeight() };
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const p = group.localToWorld(new THREE.Vector3((sx * w) / 2, (sy * h) / 2, 0)).project(this.camera);
       const x = ((p.x + 1) / 2) * width;
@@ -669,9 +796,53 @@ export class ControlRoom {
     this.selected = id;
     this.halos.forEach((halo, key) => (halo.visible = key === this.hovered && key !== id));
     if (id) this.setDetail(id, true);
+    if (id) this.options.onSlide(this.live.find((entry) => entry.id === id)!.screen.slide);
     const to = id ? this.screenPose(id) : this.homePose();
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.move = { start: performance.now(), ms: reduced ? REDUCED_MOVE_MS : MOVE_MS, from: this.currentPose(), to };
+  }
+
+  /** Shows the chosen screen's next screenshot, or the one before it with -1. Its timer starts over. */
+  step(by: number) {
+    const entry = this.live.find((item) => item.id === this.selected);
+    if (entry?.screen.slides) this.show(entry, by, false);
+  }
+
+  /** Shows the screenshot `by` places on a monitor, with the old one fading out over it if `fade`. */
+  private show(entry: LiveEntry, by: number, fade: boolean) {
+    const now = performance.now();
+    if (this.slideDue.has(entry.id)) this.slideDue.set(entry.id, now + SLIDE_MS);
+    const old = fade ? this.snapshot(entry.id, entry.screen.canvas) : null;
+    entry.screen.setSlide(entry.screen.slide + by);
+    if (entry.screen.update(now / 1000)) {
+      entry.texture.needsUpdate = true;
+      this.dirty = true;
+    }
+    if (old) this.slideFades.push({ mesh: old, start: now });
+    if (entry.id === this.selected) this.options.onSlide(entry.screen.slide);
+  }
+
+  /**
+   * Moves a monitor with several screenshots on to its next every `SLIDE_MS`, one monitor per frame at most. The timers
+   * stop while the camera moves, the theme fades, the tab is hidden, the room is out of sight or motion is reduced,
+   * and start again, spread out, when that ends. While a screen is chosen only it moves: the rest are behind the blur.
+   * Returns whether a picture changed.
+   */
+  private advanceSlides(now: number) {
+    if (this.move || this.themeFade || document.hidden || !this.inView || this.reducedMotion.matches) return (this.slidesRunning = false);
+    if (!this.slidesRunning) {
+      this.slidesRunning = true;
+      this.slideDue.clear();
+      const movers = this.live.filter(({ id, screen }) => screen.slides > 1 && (!this.selected || id === this.selected));
+      // The first change comes after a few seconds, and the monitors are spread over one interval.
+      movers.forEach(({ id }, k) => this.slideDue.set(id, now + (this.selected ? SLIDE_MS : 3000 + (SLIDE_MS * k) / movers.length)));
+      return false;
+    }
+    let next: string | undefined;
+    for (const [id, due] of this.slideDue) if (due <= now && (!next || due < this.slideDue.get(next)!)) next = id;
+    if (!next) return false;
+    this.show(this.live.find((item) => item.id === next)!, 1, true);
+    return true;
   }
 
   // --------------------------------------------------------------- rendering
@@ -749,6 +920,12 @@ export class ControlRoom {
     let painted = false;
     const limit = this.reducedMotion.matches ? PER_STEP_REDUCED : this.slow ? 1 : PER_STEP;
     let count = 0;
+    // Behind the blur the clocks are out of sight, and the second they stopped on is replaced when they come back.
+    // Sending their picture costs as much as a monitor's, so it takes one of this step's turns.
+    if (!this.blurred && this.updateClocks()) {
+      painted = true;
+      count++;
+    }
     const total = this.live.length;
     for (let n = 0; n < total && count < limit; n++) {
       const index = (this.cursor + n) % total;
@@ -781,6 +958,11 @@ export class ControlRoom {
     this.resize();
   }
 
+  /** A tab that comes back after a while would find every timer long due, and change every monitor at once. */
+  private readonly onVisibility = () => {
+    this.slidesRunning = false;
+  };
+
   /** Runs for as long as the room exists, but only draws when something changed: the camera moved, or the data moved on. */
   private readonly tick = (now: number) => {
     this.frameRequest = requestAnimationFrame(this.tick);
@@ -812,6 +994,17 @@ export class ControlRoom {
         this.emitFocus();
         this.options.onArrived();
       }
+      draw = true;
+    }
+    if (this.advanceSlides(now)) draw = true;
+    if (this.slideFades.length) {
+      this.slideFades = this.slideFades.filter(({ mesh, start }) => {
+        const k = Math.min(1, Math.max(0, (now - start) / SLIDE_FADE_MS));
+        (mesh.material as THREE.MeshBasicMaterial).opacity = 1 - k * k * (3 - 2 * k);
+        if (k < 1) return true;
+        dropOverlay(mesh);
+        return false;
+      });
       draw = true;
     }
     const fade = this.themeFade;
@@ -907,6 +1100,8 @@ export class ControlRoom {
     this.unsubscribeTheme();
     this.endFade();
     this.resizeObserver.disconnect();
+    this.visibility.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointermove', this.onMove);
     canvas.removeEventListener('pointerleave', this.onLeave);

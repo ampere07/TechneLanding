@@ -562,11 +562,11 @@ export const NetworkBuildout: React.FC = () => (
           <nav aria-label="Breadcrumb" className="text-[0.8125rem] text-white/70 mb-6 flex items-center gap-1.5">
             <Link to={HOME_PATH} className="hover:text-white transition-colors duration-150">Home</Link>
             <span aria-hidden="true">/</span>
-            <span className="text-white">Network Buildout</span>
+            <span className="text-white">Network Builds</span>
           </nav>
           <Reveal distance={12}>
             <p className="eyebrow !text-teal-bright mb-2">Project portfolio</p>
-            <h1 className="heading-1 !text-white">Network buildout, delivered to specification</h1>
+            <h1 className="heading-1 !text-white">Network builds, delivered to specification</h1>
             <p className="text-[1.0625rem] leading-relaxed text-white/85 mt-5 max-w-xl">
               A selection of completed network deployments for ISPs and enterprises, from site survey through to commissioning and handover.
             </p>
