@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, animate, motion, useInView, useMotionValue, useReducedMotion, useTransform } from 'framer-motion';
-import { ArrowLeftRight, ChevronLeft, ChevronRight, ExternalLink, ImageIcon } from 'lucide-react';
+import { AnimatePresence, animate, motion, useReducedMotion } from 'framer-motion';
+import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { HOME_PATH } from '../constants';
 import { ClosingCTA } from './ClosingCTA';
 import { Reveal } from './Reveal';
@@ -10,41 +10,33 @@ import { ProcessSteps, SectionTitle } from './ServiceLayout';
 const EASE = [0.16, 1, 0.3, 1] as const;
 
 /**
- * How each project shows its photos:
- * 'comparison' is a before/after slider, 'single' is one finished-result photo,
- * 'gallery' is a set of photos (`count` of them) the visitor can step through.
+ * Each project is a card with a cover photo and a short caption. Clicking it shows every photo with the full write-up in its place.
  */
-type Kind = 'comparison' | 'single' | 'gallery';
 interface Project {
   title: string;
-  kind: Kind;
-  count?: number;
-  /** A real photo for a 'single' project. Leave out to show the placeholder. */
-  photo?: string;
-  /** Real photos for a 'gallery' project. Portrait. */
-  photos?: string[];
-  /** Real before and after photos for a 'comparison' project. Both are portrait. */
-  before?: string;
-  /** Several before and after pairs, shown side by side. Used instead of `before` and `after`. */
-  pairs?: { before: string; after: string }[];
-  after?: string;
-  /** One paragraph, or a list of paragraphs. */
-  summary?: string | string[];
+  /** Photos in the order the gallery shows them. Portrait. */
+  photos: string[];
+  /** Label shown on the photo at the same position, such as 'Before' or 'After'. */
+  tags?: string[];
+  /** Which photo is the cover on the card. Defaults to the first. */
+  cover?: number;
+  /** One paragraph, or a list of paragraphs. The card shows the first. */
+  summary: string | string[];
   link?: string;
 }
+const BEFORE_AFTER = ['Before', 'After'];
 const PROJECTS: Project[] = [
   {
     title: "Laguna — Building the Network Foundation",
-    kind: 'comparison',
-    before: '/network-buildout/laguna-before.jpg',
-    after: '/network-buildout/laguna-after.jpg',
+    photos: ['/network-buildout/laguna-before.jpg', '/network-buildout/laguna-after.jpg'],
+    tags: BEFORE_AFTER,
+    cover: 1,
     summary:
       "A complete core, distribution, and monitoring system deployment designed to give the ISP better visibility, stronger network control, and a scalable foundation for continued growth.",
     link: 'https://www.facebook.com/share/p/1MqTipwuMd/',
   },
   {
     title: "Surigao — Strengthening Network Resilience",
-    kind: 'gallery',
     photos: [1, 2, 3, 4, 5].map((n) => `/network-buildout/surigao-${n}.jpg`),
     summary:
       "Modernizing the ISP network in Surigao with improved core and distribution infrastructure, supported by centralized monitoring for better reliability and day-to-day operations.",
@@ -52,18 +44,20 @@ const PROJECTS: Project[] = [
   },
   {
     title: "Rizal — Engineering for Scale",
-    kind: 'comparison',
-    pairs: [
-      { before: '/network-buildout/rizal-before-1.jpg', after: '/network-buildout/rizal-after-1.jpg' },
-      { before: '/network-buildout/rizal-before-2.jpg', after: '/network-buildout/rizal-after-2.jpg' },
+    photos: [
+      '/network-buildout/rizal-before-1.jpg',
+      '/network-buildout/rizal-after-1.jpg',
+      '/network-buildout/rizal-before-2.jpg',
+      '/network-buildout/rizal-after-2.jpg',
     ],
+    tags: [...BEFORE_AFTER, ...BEFORE_AFTER],
+    cover: 1,
     summary:
       "A network infrastructure upgrade in Rizal focused on improving routing, distribution, operational visibility, and overall readiness for increasing subscriber and traffic demand.",
     link: 'https://www.facebook.com/share/p/1CuNUEEJv1/',
   },
   {
     title: "Zamboanga, Basilan & Sulu — Multi-Site Core & Distribution Deployment",
-    kind: 'gallery',
     photos: [1, 2, 3, 4, 5, 6].map((n) => `/network-buildout/zamboanga-${n}.jpg`),
     summary:
       [
@@ -76,7 +70,6 @@ const PROJECTS: Project[] = [
   },
   {
     title: "Leyte — Extending the Network to the Data Center",
-    kind: 'gallery',
     photos: [1, 2, 3, 4].map((n) => `/network-buildout/vitro-makati-2-${n}.jpg`),
     summary:
       "Establishing a VITRO Makati 2 data center presence for a Leyte-based ISP, creating a stronger gateway for upstream connectivity, peering, capacity expansion, and future network growth.",
@@ -84,7 +77,6 @@ const PROJECTS: Project[] = [
   },
   {
     title: "Bohol — Preparing for the Next Stage of Growth",
-    kind: 'gallery',
     photos: Array.from({ length: 10 }, (_, i) => `/network-buildout/bohol-${i + 1}.jpg`),
     summary:
       "Building a more scalable ISP infrastructure in Bohol, with improvements focused on network reliability, visibility, capacity management, and long-term expansion.",
@@ -92,7 +84,6 @@ const PROJECTS: Project[] = [
   },
   {
     title: "Leyte — Core Network Modernization",
-    kind: 'gallery',
     photos: Array.from({ length: 6 }, (_, i) => `/network-buildout/leyte-${i + 1}.jpg`),
     summary:
       "Strengthening an ISP network in Leyte through core and distribution improvements designed to enhance performance, simplify operations, and provide a more reliable foundation for subscriber growth.",
@@ -100,14 +91,12 @@ const PROJECTS: Project[] = [
   },
   {
     title: "MN2 Equinix Carmona — Core & BGP Peering Deployment",
-    kind: 'gallery',
     photos: [1, 2, 3].map((n) => `/network-buildout/mn2-carmona-${n}.jpg`),
     summary:
       "Deployment and implementation of a core network and supporting systems at Equinix MN2 in Carmona, including BGP peering integration to strengthen upstream connectivity, routing control, and network resiliency. The project focused on building a scalable data center presence with improved route diversity, operational visibility, and readiness for future capacity growth.",
   },
   {
     title: "Cavite — Core Network Deployment",
-    kind: 'gallery',
     photos: [1, 2, 3].map((n) => `/network-buildout/cavite-${n}.jpg`),
     summary: [
       "Deployment and implementation of a core network infrastructure for an ISP in Cavite, designed to improve routing efficiency, network stability, scalability, and overall service reliability.",
@@ -116,7 +105,6 @@ const PROJECTS: Project[] = [
   },
   {
     title: "ARIA 500 Gbps DWDM Deployment — VITRO Makati 2",
-    kind: 'gallery',
     photos: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `/network-buildout/aria-dwdm-${n}.jpg`),
     summary: [
       "Deployment of a 500 Gbps DWDM transport network powered by ARIA at VITRO Makati 2, engineered with diverse fiber routes to deliver higher capacity, stronger path redundancy, and improved network resiliency.",
@@ -346,206 +334,222 @@ const HeroNetwork: React.FC = () => {
   );
 };
 
-/** Photo stand-in. Swap the contents for an <img> once real photos are supplied. */
-const PhotoPlaceholder: React.FC<{ kind: 'before' | 'after'; label?: string }> = ({ kind, label }) => {
-  const after = kind === 'after';
-  return (
-    <div
-      className={`absolute inset-0 flex flex-col items-center justify-center gap-2 ${after ? 'bg-navy-2 text-white/70' : 'bg-paper-3 text-ink-3'}`}
-      style={{
-        backgroundImage: after
-          ? 'linear-gradient(rgb(99 180 181 / 0.12) 1px, transparent 1px), linear-gradient(90deg, rgb(99 180 181 / 0.12) 1px, transparent 1px)'
-          : 'repeating-linear-gradient(135deg, rgb(11 37 54 / 0.05) 0 10px, transparent 10px 20px)',
-        backgroundSize: after ? '32px 32px' : undefined,
-      }}
-    >
-      <ImageIcon size={32} aria-hidden="true" />
-      <span className="font-data text-[0.8125rem]">{label ?? (after ? 'After photo placeholder' : 'Before photo placeholder')}</span>
-    </div>
-  );
-};
+/** The paragraphs of a project's write-up. */
+const paragraphsOf = (project: Project) => (Array.isArray(project.summary) ? project.summary : [project.summary]);
 
-/** A single finished-result photo for projects with no before shot. */
-const SuccessPhoto: React.FC<{ src?: string; alt?: string }> = ({ src, alt = '' }) => (
-  <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[4px] border border-rule bg-navy-2">
-    {src ? (
-      <>
-        {/* A blurred copy fills the frame, so a portrait photo is shown whole without bars */}
-        <img src={src} alt="" aria-hidden="true" className="hidden md:block absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60" />
-        <img src={src} alt={alt} loading="lazy" className="absolute inset-0 w-full h-full object-contain" />
-      </>
-    ) : (
-      <PhotoPlaceholder kind="after" label="Completed project photo placeholder" />
-    )}
-    <span className="absolute top-3 left-3 bg-navy/85 text-white text-[0.75rem] font-medium px-2.5 py-1 rounded-[3px]">As delivered</span>
-  </div>
+const FacebookLink: React.FC<{ project: Project }> = ({ project }) =>
+  project.link ? (
+    <a
+      href={project.link}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`View the ${project.title} post on Facebook (opens in a new tab)`}
+      className="inline-flex items-center gap-2 mt-5 text-[0.9375rem] font-medium text-white bg-navy hover:bg-accent rounded-[3px] px-4 py-2.5 transition-colors duration-150"
+    >
+      View on Facebook
+      <ExternalLink size={15} aria-hidden="true" />
+    </a>
+  ) : null;
+
+/** One project: cover photo on the left, a short caption on the right. The whole card opens the project. */
+const ProjectCard: React.FC<{ project: Project; index: number; onOpen: () => void }> = ({ project, index, onOpen }) => (
+  <article className="group relative grid grid-cols-1 sm:grid-cols-[14rem_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)] bg-paper border border-rule rounded-[4px] overflow-hidden transition-colors duration-150 hover:border-rule-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--color-focus)]">
+    <div className="relative aspect-[16/10] sm:aspect-auto sm:min-h-[10rem] bg-navy-2">
+      <img src={project.photos[project.cover ?? 0]} alt="" loading="lazy" draggable={false} className="absolute inset-0 w-full h-full object-cover" />
+      <span className="absolute bottom-3 left-3 bg-navy/85 text-white font-data text-[0.75rem] px-2.5 py-1 rounded-[3px]">{project.photos.length} photos</span>
+    </div>
+    <div className="flex flex-col justify-center min-w-0 p-5 sm:p-6">
+      <p className="font-data text-[0.875rem] text-ink-3">{String(index + 1).padStart(2, '0')}</p>
+      <h3 className="heading-3 mt-1">
+        {/* The button's ::after covers the card, so a click anywhere opens the project and the heading stays a heading. */}
+        <button
+          id={`project-${index}`}
+          type="button"
+          onClick={onOpen}
+          className="text-left cursor-pointer focus-visible:outline-none after:content-[''] after:absolute after:inset-0"
+        >
+          {project.title}
+        </button>
+      </h3>
+      <p className="body-copy mt-2 line-clamp-3">{paragraphsOf(project)[0]}</p>
+      <span aria-hidden="true" className="inline-flex items-center gap-1 mt-4 text-[0.9375rem] font-medium text-accent group-hover:text-accent-hover transition-colors duration-150">
+        View gallery
+        <ChevronRight size={16} />
+      </span>
+    </div>
+  </article>
 );
 
-/** Draggable comparison. It sweeps once when it scrolls into view to show it can be moved. */
-const BeforeAfter: React.FC<{ label: string; before?: string; after?: string }> = ({ label, before, after }) => {
-  const portrait = !!(before && after);
-  const box = useRef<HTMLDivElement>(null);
-  const inView = useInView(box, { once: true, margin: '0px 0px -20% 0px' });
-  const reduced = useReducedMotion();
-  const pos = useMotionValue(50);
-  const clip = useTransform(pos, (v) => `inset(0 ${100 - v}% 0 0)`);
-  // The handle moves with a transform, which the browser can do without re-laying out the page.
-  const x = useTransform(pos, (v) => `${v}%`);
-  const dragging = useRef(false);
-  const rectRef = useRef<DOMRect | null>(null);
-  const handle = useRef<HTMLDivElement>(null);
-
-  // Keep the screen-reader value current without re-rendering React on every frame.
-  useEffect(() => pos.on('change', (v) => handle.current?.setAttribute('aria-valuenow', String(Math.round(v)))), [pos]);
-
-  useEffect(() => {
-    if (!inView || reduced) return;
-    const controls = animate(pos, [50, 18, 82, 50], { duration: 2.4, ease: 'easeInOut', delay: 0.3 });
-    return () => controls.stop();
-  }, [inView, reduced, pos]);
-
-  const moveTo = (clientX: number) => {
-    const rect = rectRef.current;
-    if (!rect) return;
-    pos.set(Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100)));
-  };
-
-  const end = () => {
-    dragging.current = false;
-  };
-
+/** The cards. When it comes back from a project, the page returns to where the card was and the card gets focus. */
+const ProjectList: React.FC<{ onOpen: (index: number) => void; onShown: () => void; plain: boolean }> = ({ onOpen, onShown, plain }) => {
+  useEffect(onShown, [onShown]);
   return (
-    <div
-      ref={box}
-      className={`relative w-full overflow-hidden rounded-[4px] border border-rule select-none touch-pan-y cursor-ew-resize ${portrait ? 'aspect-[3/4] max-w-[460px] mx-auto' : 'aspect-[16/10]'}`}
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragging.current = true;
-        rectRef.current = box.current?.getBoundingClientRect() ?? null; // measured once per drag, not per move
-        pos.stop();
-        moveTo(e.clientX);
-      }}
-      onPointerMove={(e) => dragging.current && moveTo(e.clientX)}
-      onPointerUp={end}
-      onPointerCancel={end}
-    >
-      {after ? <img src={after} alt={`${label}: after`} draggable={false} className="absolute inset-0 w-full h-full object-cover" /> : <PhotoPlaceholder kind="after" />}
-      <motion.div className="absolute inset-0 will-change-[clip-path]" style={{ clipPath: clip }}>
-        {before ? <img src={before} alt={`${label}: before`} draggable={false} className="absolute inset-0 w-full h-full object-cover" /> : <PhotoPlaceholder kind="before" />}
-      </motion.div>
-
-      <span className="absolute top-3 left-3 bg-paper/90 text-ink text-[0.75rem] font-medium px-2.5 py-1 rounded-[3px]">Before</span>
-      <span className="absolute top-3 right-3 bg-navy/85 text-white text-[0.75rem] font-medium px-2.5 py-1 rounded-[3px]">After</span>
-
-      {/* Full-width layer, so a percentage translate moves by a share of the photo width, not of the 1px line. */}
-      <motion.div className="absolute inset-0 pointer-events-none will-change-transform" style={{ x }}>
-        <div className="absolute inset-y-0 left-0 w-px bg-white shadow-[0_0_0_1px_rgb(11_37_54_/_0.25)]" aria-hidden="true" />
-        {/* Wide grab zone. touch-none lets a finger drag it sideways without the page scrolling. */}
-        <div className="absolute inset-y-0 -left-6 w-12 touch-none pointer-events-auto" aria-hidden="true" />
-        <div
-          ref={handle}
-          role="slider"
-          tabIndex={0}
-          aria-label={`${label}: compare before and after`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={50}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowLeft') pos.set(Math.max(0, pos.get() - 5));
-            if (e.key === 'ArrowRight') pos.set(Math.min(100, pos.get() + 5));
-          }}
-          className="absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2 w-10 h-10 touch-none pointer-events-auto rounded-[3px] bg-white text-navy border border-rule shadow-[0_2px_8px_-2px_rgb(11_37_54_/_0.35)] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2"
-        >
-          <ArrowLeftRight size={18} aria-hidden="true" />
-        </div>
-      </motion.div>
+    <div className="space-y-6">
+      {PROJECTS.map((project, index) => (
+        <Reveal key={project.title} distance={10} disabled={plain}>
+          <ProjectCard project={project} index={index} onOpen={() => onOpen(index)} />
+        </Reveal>
+      ))}
     </div>
   );
 };
 
-/** Several photos of one deployment. Slides move in the direction of travel, and thumbnails below jump to any photo. */
-const Gallery: React.FC<{ label: string; count: number; photos?: string[] }> = ({ label, count: placeholders, photos }) => {
-  const count = photos?.length ?? placeholders;
-  const [[index, dir], setState] = useState<[number, number]>([0, 0]);
-  const go = (next: number) => setState(([current]) => [(next + count) % count, next > current ? 1 : -1]);
-  const step = (d: number) => setState(([current]) => [(current + d + count) % count, d]);
+/**
+ * One project, shown in place of the list: its photos on the left and the full write-up on the right. The back button
+ * (or Esc) returns to the list. The arrow keys step through the photos.
+ */
+const ProjectDetail: React.FC<{ index: number; onBack: () => void }> = ({ index, onBack }) => {
+  const project = PROJECTS[index];
+  const { photos, tags } = project;
+  const count = photos.length;
+  const [current, setCurrent] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const step = (d: number) => setCurrent((c) => (c + d + count) % count);
+
+  useEffect(() => {
+    root.current?.scrollIntoView({ block: 'start' });
+    backButton.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onBack();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onBack]);
+
+  // Keep the chosen thumbnail in view. Only the strip scrolls, never the page.
+  useEffect(() => {
+    const box = strip.current;
+    const thumb = box?.children[current] as HTMLElement | undefined;
+    if (box && thumb) box.scrollLeft = thumb.offsetLeft - box.clientWidth / 2 + thumb.clientWidth / 2;
+  }, [current]);
 
   return (
     <div
-      role="group"
-      aria-roledescription="carousel"
-      aria-label={`${label} photos`}
-      tabIndex={0}
+      ref={root}
+      className="scroll-mt-6"
       onKeyDown={(e) => {
         if (e.key === 'ArrowLeft') step(-1);
         if (e.key === 'ArrowRight') step(1);
       }}
-      className={`focus-visible:outline-2 focus-visible:outline-offset-4 rounded-[4px] ${photos ? 'max-w-[460px] mx-auto' : ''}`}
     >
-      <div className={`relative w-full overflow-hidden rounded-[4px] border border-rule ${photos ? 'aspect-[3/4] bg-navy-2' : 'aspect-[16/10]'}`}>
-        <AnimatePresence initial={false} custom={dir}>
-          <motion.div
-            key={index}
-            className="absolute inset-0"
-            custom={dir}
-            variants={{
-              enter: (d: number) => ({ x: d >= 0 ? '40%' : '-40%', opacity: 0 }),
-              center: { x: 0, opacity: 1 },
-              exit: (d: number) => ({ x: d >= 0 ? '-40%' : '40%', opacity: 0 }),
-            }}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            transition={{ duration: 0.5, ease: EASE }}
-          >
-            {photos ? (
-              <>
-                {/* Shown whole, so a wide photo is not cropped. A blurred copy fills the rest of the frame. */}
-                <img src={photos[index]} alt="" aria-hidden="true" draggable={false} className="hidden md:block absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60" />
-                <img src={photos[index]} alt={`${label}, photo ${index + 1} of ${count}`} draggable={false} className="absolute inset-0 w-full h-full object-contain" />
-              </>
-            ) : <PhotoPlaceholder kind="after" label={`Photo ${index + 1} placeholder`} />}
-          </motion.div>
-        </AnimatePresence>
-
-        <span className="absolute top-3 left-3 bg-navy/85 text-white text-[0.75rem] font-medium px-2.5 py-1 rounded-[3px]">As delivered</span>
-        <span className="absolute top-3 right-3 bg-paper/90 text-ink font-data text-[0.75rem] px-2.5 py-1 rounded-[3px]" aria-live="polite">
-          {String(index + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}
-        </span>
-
-        {(['prev', 'next'] as const).map((side) => (
-          <button
-            key={side}
-            type="button"
-            aria-label={side === 'prev' ? 'Previous photo' : 'Next photo'}
-            onClick={() => step(side === 'prev' ? -1 : 1)}
-            className={`absolute top-1/2 -translate-y-1/2 ${side === 'prev' ? 'left-3' : 'right-3'} w-10 h-10 rounded-[3px] bg-white text-navy border border-rule flex items-center justify-center cursor-pointer transition-colors duration-150 hover:text-accent`}
-          >
-            {side === 'prev' ? <ChevronLeft size={20} aria-hidden="true" /> : <ChevronRight size={20} aria-hidden="true" />}
-          </button>
-        ))}
+      <div className="flex items-center justify-between mb-4">
+        <button
+          ref={backButton}
+          type="button"
+          aria-label="Back to all projects"
+          onClick={onBack}
+          className="inline-flex items-center gap-1 -ml-1 pl-1 pr-3 h-10 rounded-[3px] text-[0.9375rem] font-medium text-accent hover:text-accent-hover cursor-pointer transition-colors duration-150"
+        >
+          <ChevronLeft size={18} aria-hidden="true" />
+          All projects
+        </button>
+        <p className="font-data text-[0.875rem] text-ink-3">Project {String(index + 1).padStart(2, '0')} of {PROJECTS.length}</p>
       </div>
 
-      <div className="flex gap-2 mt-3 overflow-x-auto pb-1">
-        {Array.from({ length: count }, (_, i) => (
-          <button
-            key={i}
-            type="button"
-            aria-label={`Show photo ${i + 1}`}
-            aria-current={i === index}
-            onClick={() => go(i)}
-            className={`relative shrink-0 w-20 aspect-[4/3] rounded-[3px] border bg-paper-3 text-ink-3 flex items-center justify-center cursor-pointer transition-[border-color,opacity] duration-150 ${i === index ? 'border-accent opacity-100' : 'border-rule opacity-60 hover:opacity-100'}`}
-          >
-            {photos ? <img src={photos[i]} alt="" className="absolute inset-0 w-full h-full object-cover rounded-[3px]" /> : <ImageIcon size={16} aria-hidden="true" />}
-            {i === index && <motion.span layoutId={`${label}-thumb`} className="absolute inset-0 rounded-[3px] ring-2 ring-accent" transition={{ duration: 0.3, ease: EASE }} />}
-          </button>
-        ))}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] bg-paper border border-rule rounded-[4px] overflow-hidden">
+        <div>
+          <div className="relative h-[min(34rem,70dvh)] bg-navy-2">
+            <motion.img
+              key={photos[current]}
+              src={photos[current]}
+              alt={`${project.title}, photo ${current + 1} of ${count}`}
+              draggable={false}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.25, ease: EASE }}
+              className="absolute inset-0 w-full h-full object-contain"
+            />
+            {tags?.[current] && <span className="absolute top-3 left-3 bg-navy/85 text-white text-[0.75rem] font-medium px-2.5 py-1 rounded-[3px]">{tags[current]}</span>}
+            <span className="absolute bottom-3 left-3 bg-paper/90 text-ink font-data text-[0.75rem] px-2.5 py-1 rounded-[3px]" aria-live="polite">
+              {String(current + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}
+            </span>
+            {(['prev', 'next'] as const).map((side) => (
+              <button
+                key={side}
+                type="button"
+                aria-label={side === 'prev' ? 'Previous photo' : 'Next photo'}
+                onClick={() => step(side === 'prev' ? -1 : 1)}
+                className={`absolute top-1/2 -translate-y-1/2 ${side === 'prev' ? 'left-3' : 'right-3'} w-10 h-10 rounded-[3px] bg-white text-navy border border-rule flex items-center justify-center cursor-pointer transition-colors duration-150 hover:text-accent`}
+              >
+                {side === 'prev' ? <ChevronLeft size={20} aria-hidden="true" /> : <ChevronRight size={20} aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+          <div ref={strip} className="relative flex gap-2 p-3 overflow-x-auto border-t border-rule">
+            {photos.map((src, i) => (
+              <button
+                key={src}
+                type="button"
+                aria-label={`Show photo ${i + 1}`}
+                aria-current={i === current}
+                onClick={() => setCurrent(i)}
+                className={`shrink-0 w-16 aspect-[4/3] rounded-[3px] border-2 overflow-hidden cursor-pointer transition-[border-color,opacity] duration-150 ${i === current ? 'border-accent' : 'border-transparent opacity-60 hover:opacity-100'}`}
+              >
+                <img src={src} alt="" loading="lazy" draggable={false} className="w-full h-full object-cover" />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-6 lg:p-8 border-t lg:border-t-0 lg:border-l border-rule">
+          <h3 className="heading-3">{project.title}</h3>
+          <div className="space-y-4 mt-4">
+            {paragraphsOf(project).map((paragraph, n, all) => (
+              <p key={n} className={n === all.length - 1 && all.length > 1 ? 'body-copy font-medium !text-ink' : 'body-copy'}>
+                {paragraph}
+              </p>
+            ))}
+          </div>
+          <FacebookLink project={project} />
+        </div>
       </div>
     </div>
   );
 };
 
-/** Before and after photos of network buildout projects. Placeholders until real photos are supplied. */
+/** The list of projects. Choosing one replaces the list with that project, and its back button brings the list back. */
+const Deployments: React.FC = () => {
+  const [open, setOpen] = useState<number | null>(null);
+  // Set once a project has been opened, so the cards do not fade in a second time when the list comes back.
+  const [visited, setVisited] = useState(false);
+  const from = useRef<{ index: number; y: number } | null>(null);
+  const back = useCallback(() => setOpen(null), []);
+  // Runs each time the list appears. After a project it puts the page back where the card was.
+  const restore = useCallback(() => {
+    const was = from.current;
+    if (!was) return;
+    from.current = null;
+    window.scrollTo({ top: was.y, behavior: 'instant' });
+    document.getElementById(`project-${was.index}`)?.focus({ preventScroll: true });
+  }, []);
+  const fade = { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.15, ease: EASE } };
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      {open === null ? (
+        <motion.div key="list" {...fade}>
+          <ProjectList
+            onShown={restore}
+            plain={visited}
+            onOpen={(index) => {
+              from.current = { index, y: window.scrollY };
+              setVisited(true);
+              setOpen(index);
+            }}
+          />
+        </motion.div>
+      ) : (
+        <motion.div key="detail" {...fade}>
+          <ProjectDetail index={open} onBack={back} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+/** Completed network builds. Each project is a card that opens that project in place, with a back button to the list. */
 export const NetworkBuildout: React.FC = () => (
   <>
     <section className="bg-navy text-white overflow-hidden relative">
@@ -590,58 +594,7 @@ export const NetworkBuildout: React.FC = () => (
     <section className="section bg-paper">
       <div className="wrap">
         <SectionTitle eyebrow="Case studies" title="Completed deployments" intro="Each project is documented from survey to handover." />
-        <div className="space-y-16">
-          {PROJECTS.map((project, index) => (
-            <Reveal key={index} distance={10}>
-              <article className="border-t-2 border-ink pt-6">
-                <div className="flex items-baseline gap-4 mb-6">
-                  <span className="font-data text-[0.875rem] text-ink-3">{String(index + 1).padStart(2, '0')}</span>
-                  <h3 className="heading-2">{project.title}</h3>
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)] gap-6 lg:gap-10 items-start">
-                  <div>
-                    {project.kind === 'comparison' &&
-                      (project.pairs ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {project.pairs.map((pair, n) => (
-                            <BeforeAfter key={n} label={`${project.title}, view ${n + 1}`} before={pair.before} after={pair.after} />
-                          ))}
-                        </div>
-                      ) : (
-                        <BeforeAfter label={project.title} before={project.before} after={project.after} />
-                      ))}
-                    {project.kind === 'single' && <SuccessPhoto src={project.photo} alt={project.title} />}
-                    {project.kind === 'gallery' && <Gallery label={`${project.title} (${index + 1})`} count={project.count ?? 4} photos={project.photos} />}
-                  </div>
-                  <div>
-                    <div className="space-y-4">
-                      {(Array.isArray(project.summary)
-                        ? project.summary
-                        : [project.summary ?? 'Project summary placeholder. A short account of the requirement, what Techne built and the outcome for the customer.']
-                      ).map((paragraph, n, all) => (
-                        <p key={n} className={n === all.length - 1 && all.length > 1 ? 'body-copy font-medium !text-ink' : 'body-copy'}>
-                          {paragraph}
-                        </p>
-                      ))}
-                    </div>
-                    {project.link && (
-                      <a
-                        href={project.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`View the ${project.title} post on Facebook (opens in a new tab)`}
-                        className="inline-flex items-center gap-2 mt-5 text-[0.9375rem] font-medium text-white bg-navy hover:bg-accent rounded-[3px] px-4 py-2.5 transition-colors duration-150"
-                      >
-                        View on Facebook
-                        <ExternalLink size={15} aria-hidden="true" />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </article>
-            </Reveal>
-          ))}
-        </div>
+        <Deployments />
       </div>
     </section>
 
